@@ -566,7 +566,7 @@ sungguhan tetap butuh pairing dari HP.
 - [ ] Quiet hours / jadwal kirim
 - [ ] Filter per repo atau label
 - [ ] Retry berbackoff eksplisit untuk 429/5xx
-- [ ] Test E2E dengan `@zapo-js/fake-server`
+- [x] Test E2E dengan `@zapo-js/fake-server`
 - [ ] Fallback sender systemd di server persisten
 
 ## Development dan kontribusi
