@@ -63,6 +63,7 @@ function waitForConnection(client, { isPairing = false } = {}) {
         `koneksi WhatsApp ditutup (${event.reason}, isLogout=${event.isLogout})`
       )
       error.isLogout = event.isLogout
+      error.reason = event.reason
       reject(error)
     }
     const onConnection = (event) => {
@@ -78,6 +79,39 @@ function waitForConnection(client, { isPairing = false } = {}) {
   })
 }
 
+const FATAL_REASONS = new Set([
+  'stream_error_replaced',
+  'stream_error_device_removed',
+  'stream_error_force_logout',
+  'failure_not_authorized',
+  'failure_banned',
+  'failure_locked',
+  'failure_client_too_old',
+  'failure_bad_user_agent',
+  'primary_identity_key_change'
+])
+
+/**
+ * Connect dengan retry berbackoff (docs reconnection): aman diulang selama
+ * bukan logout/fatal. Maksimal `maxAttempts` percobaan per run.
+ */
+async function connectWithRetry(client, maxAttempts = 3) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const open = waitForConnection(client)
+      await client.connect()
+      return await open
+    } catch (error) {
+      const reason = error.reason
+      const fatal = error.isLogout || FATAL_REASONS.has(reason) || attempt >= maxAttempts
+      if (fatal) throw error
+      const delayMs = 1000 * 2 ** attempt
+      log(`connect gagal (${error.message}), ulangi dalam ${delayMs}ms (percobaan ${attempt + 1}/${maxAttempts})`)
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+    }
+  }
+}
+
 async function sendWhatsApp(text) {
   const { createWaClient } = await import('../lib/wa-client.mjs')
   const { createPinoLogger } = await import('zapo-js')
@@ -91,9 +125,7 @@ async function sendWhatsApp(text) {
 
   try {
     log('connect ke WhatsApp…')
-    const open = waitForConnection(client)
-    await client.connect()
-    await open
+    await connectWithRetry(client)
     log('terhubung, mengirim ke', maskJid(target))
 
     const result = target.endsWith('@newsletter')
