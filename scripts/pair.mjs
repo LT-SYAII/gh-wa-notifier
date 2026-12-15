@@ -64,6 +64,7 @@ function waitForPairing() {
   return new Promise((resolve, reject) => {
     client.on('auth_paired', ({ credentials }) => resolve(credentials))
     client.on('connection', (event) => {
+      if (done) return // shutdown yang kita mulai sendiri, bukan kegagalan
       if (event.status === 'close' && !event.isLogout) {
         reject(new Error(`koneksi ditutup saat pairing (${event.reason})`))
       }
@@ -71,7 +72,30 @@ function waitForPairing() {
   })
 }
 
-client.on('auth_qr', ({ qr, ttlMs }) => {
+let codeRequested = false
+
+/** Minta pairing code sekali; dipicu QR pertama atau auth_pairing_required. */
+async function requestCode(reason = '') {
+  if (!phone || codeRequested) return
+  codeRequested = true
+  try {
+    const code = await client.auth.requestPairingCode(phone)
+    const formatted = code.match(/.{1,4}/g)?.join('-') ?? code
+    console.log(`\nKode pairing: ${formatted}`)
+    console.log('Di HP: WhatsApp -> Perangkat tertaut -> Tautkan dengan nomor telepon.\n')
+    if (reason) console.log(`(${reason})`)
+  } catch (error) {
+    codeRequested = false
+    console.error('gagal minta pairing code:', error?.message ?? error)
+  }
+}
+
+client.on('auth_qr', async ({ qr, ttlMs }) => {
+  if (phone) {
+    // Nomor sudah diisi: jangan tampilkan QR, minta kode pairing.
+    await requestCode()
+    return
+  }
   console.log(`\nScan QR ini (berlaku ${Math.round(ttlMs / 1000)} dtk):\n`)
   qrcode.generate(qr, { small: true })
 })
@@ -81,15 +105,7 @@ client.on('auth_pairing_required', async ({ forceManual }) => {
     console.log('Dibutuhkan input pairing. Scan QR di atas, atau jalankan ulang dengan nomor.')
     return
   }
-  try {
-    const code = await client.auth.requestPairingCode(phone)
-    const formatted = code.match(/.{1,4}/g)?.join('-') ?? code
-    console.log(`\nKode pairing: ${formatted}`)
-    console.log('Di HP: WhatsApp -> Perangkat tertaut -> Tautkan dengan nomor telepon.\n')
-    if (forceManual) console.log('(Server meminta kode manual baru.)')
-  } catch (error) {
-    console.error('gagal minta pairing code:', error?.message ?? error)
-  }
+  await requestCode(forceManual ? 'server meminta kode manual baru' : '')
 })
 
 client.on('auth_pairing_code', ({ code }) => {
@@ -133,6 +149,8 @@ try {
   }
 } catch (error) {
   clearTimeout(timer)
-  console.error('pairing gagal:', error?.stack ?? error)
-  await finish(1)
+  if (!done) {
+    console.error('pairing gagal:', error?.stack ?? error)
+    await finish(1)
+  }
 }
