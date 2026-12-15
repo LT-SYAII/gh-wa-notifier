@@ -70,9 +70,10 @@ function waitForPairing() {
     client.on('auth_paired', ({ credentials }) => resolve(credentials))
     client.on('connection', (event) => {
       if (done) return // shutdown yang kita mulai sendiri, bukan kegagalan
-      if (event.status === 'close' && !event.isLogout) {
-        reject(new Error(`koneksi ditutup saat pairing (${event.reason})`))
-      }
+      if (event.status !== 'close') return
+      // 515 (stream_error_force_login) adalah reconnect rutin setelah pairing, bukan fatal.
+      if (event.isLogout || event.reason === 'stream_error_force_login') return
+      reject(new Error(`koneksi ditutup saat pairing (${event.reason})`))
     })
   })
 }
@@ -117,6 +118,16 @@ client.on('auth_pairing_code', ({ code }) => {
   console.log('Kode pairing dari server:', code)
 })
 
+client.on('auth_passkey_required', ({ hasSigner }) => {
+  if (hasSigner) {
+    console.log('Server meminta passkey; melanjutkan handshake…')
+  } else {
+    console.log(
+      'Akun ini mewajibkan passkey untuk menautkan perangkat. Pairing headless tidak bisa diselesaikan; tautkan dari perangkat yang punya passkey akunmu.'
+    )
+  }
+})
+
 client.on('auth_paired', ({ credentials }) => {
   console.log('\nBerhasil pairing sebagai', credentials?.meJid ?? '(jid tidak diketahui)')
   console.log('State tersimpan di .state/state.sqlite')
@@ -139,6 +150,21 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   })
 }
 
+/**
+ * Menurut docs, pairing belum tuntas saat auth_paired: server mengirim 515,
+ * client reconnect dan login sebagai registered device (upload key-index).
+ * Jangan tutup socket sebelum itu selesai.
+ */
+async function waitRegistered(maxMs = 30_000) {
+  const deadline = Date.now() + maxMs
+  while (Date.now() < deadline) {
+    const state = client.getState()
+    if (state.connected && state.registered) return true
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  return false
+}
+
 console.log('Menghubungkan untuk pairing…')
 try {
   await client.connect()
@@ -149,6 +175,11 @@ try {
   } else {
     console.log('Menunggu QR / kode pairing…')
     const credentials = await waitForPairing()
+    console.log('Menunggu sesi terdaftar (registered) sebelum menutup koneksi…')
+    const registered = await waitRegistered()
+    if (!registered) {
+      console.log('Peringatan: sesi belum terdaftar, tetap menutup setelah batas waktu.')
+    }
     clearTimeout(timer)
     await finish(0, `Sesi aktif sebagai ${credentials?.meJid ?? '(jid tidak diketahui)'}.`)
   }
