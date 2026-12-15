@@ -22,6 +22,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
+          # node:sqlite (driver 'auto') butuh Node 22.13+
           node-version: 22
           cache: npm
 
@@ -42,6 +43,7 @@ jobs:
             echo "::error::Tidak ada state WhatsApp (cache kosong) dan WA_STATE_PASSPHRASE tidak diset. Jalankan 'npm run pair' lalu upload seed."
             exit 1
           fi
+          umask 077
           mkdir -p .state
           gh release download wa-state --pattern 'state.sqlite.gpg' --dir /tmp/seed --clobber
           gpg --batch --yes --passphrase "$WA_STATE_PASSPHRASE" \
@@ -55,10 +57,12 @@ jobs:
           GH_USER: LT-SYAII
           WA_TARGET_JID: ${{ vars.WA_TARGET_JID || '120363428696297330@newsletter' }}
           WA_LOG_LEVEL: info
-        run: node scripts/notify.mjs
+        run: |
+          umask 077
+          node scripts/notify.mjs
 
       - name: Save WhatsApp state
-        if: always() && hashFiles('.state/state.sqlite') != ''
+        if: always() && hashFiles('.state/**') != ''
         uses: actions/cache/save@v4
         with:
           path: .state

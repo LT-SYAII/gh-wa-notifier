@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Kirim aktivitas GitHub ke channel WhatsApp lewat GitHub Actions",
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node scripts/pair.mjs",
@@ -13,7 +13,7 @@
     "notify": "node scripts/notify.mjs",
     "test": "node --test test/",
     "lint:md": "markdownlint-cli2",
-    "check": "node --check scripts/notify.mjs && node --check scripts/pair.mjs"
+    "check": "node --check scripts/notify.mjs && node --check scripts/pair.mjs && node --check lib/connection.mjs && node --check lib/pairing.mjs && node --check lib/format.mjs && node --check lib/dedupe.mjs && node --check lib/github.mjs && node --check lib/wa-client.mjs"
   },
   "dependencies": {
     "@zapo-js/store-sqlite": "^1.4.0",
@@ -23,6 +23,7 @@
     "zapo-js": "^1.13.0"
   },
   "devDependencies": {
+    "@zapo-js/fake-server": "^1.4.0",
     "markdownlint-cli2": "^0.24.2"
   }
 }

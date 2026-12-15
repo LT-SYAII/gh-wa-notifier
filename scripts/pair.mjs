@@ -12,9 +12,11 @@
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
 import qrcode from 'qrcode-terminal'
-import { createWaClient } from '../lib/wa-client.mjs'
+import { createWaClient, hardenStateFile } from '../lib/wa-client.mjs'
+import { waitForPairing, waitPostPairReconnect } from '../lib/pairing.mjs'
 
-const PAIR_TIMEOUT_MS = 5 * 60_000
+const PAIR_TIMEOUT_MS = 10 * 60_000
+const POST_PAIR_TIMEOUT_MS = 60_000
 
 /** Tanya nomor lewat readline (TTY) atau env; kosong berarti pakai QR. */
 async function askPhone() {
@@ -64,20 +66,6 @@ async function finish(code, message) {
   process.exit(code)
 }
 
-/** Tunggu pairing selesai; connect() bisa resolve sebelum QR/paired dikirim server. */
-function waitForPairing() {
-  return new Promise((resolve, reject) => {
-    client.on('auth_paired', ({ credentials }) => resolve(credentials))
-    client.on('connection', (event) => {
-      if (done) return // shutdown yang kita mulai sendiri, bukan kegagalan
-      if (event.status !== 'close') return
-      // 515 (stream_error_force_login) adalah reconnect rutin setelah pairing, bukan fatal.
-      if (event.isLogout || event.reason === 'stream_error_force_login') return
-      reject(new Error(`koneksi ditutup saat pairing (${event.reason})`))
-    })
-  })
-}
-
 let codeRequested = false
 
 /** Minta pairing code sekali; dipicu QR pertama atau auth_pairing_required. */
@@ -111,6 +99,8 @@ client.on('auth_pairing_required', async ({ forceManual }) => {
     console.log('Dibutuhkan input pairing. Scan QR di atas, atau jalankan ulang dengan nomor.')
     return
   }
+  // Docs: forceManual berarti kode lama dibuang server; minta kode baru.
+  if (forceManual) codeRequested = false
   await requestCode(forceManual ? 'server meminta kode manual baru' : '')
 })
 
@@ -131,9 +121,11 @@ client.on('auth_passkey_required', ({ hasSigner }) => {
 client.on('auth_paired', ({ credentials }) => {
   console.log('\nBerhasil pairing sebagai', credentials?.meJid ?? '(jid tidak diketahui)')
   console.log('State tersimpan di .state/state.sqlite')
+  hardenStateFile()
 })
 
 client.on('connection', (event) => {
+  if (done) return // shutdown yang kita mulai sendiri
   if (event.status === 'close') {
     console.log('koneksi ditutup:', event.reason, 'isLogout:', event.isLogout)
   }
@@ -150,20 +142,13 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   })
 }
 
-/**
- * Menurut docs, pairing belum tuntas saat auth_paired: server mengirim 515,
- * client reconnect dan login sebagai registered device (upload key-index).
- * Jangan tutup socket sebelum itu selesai.
- */
-async function waitRegistered(maxMs = 30_000) {
-  const deadline = Date.now() + maxMs
-  while (Date.now() < deadline) {
-    const state = client.getState()
-    if (state.connected && state.registered) return true
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-  }
-  return false
-}
+// Dipasang sebelum connect() supaya event pairing/reconnect tidak terlewat.
+const paired = waitForPairing(client, { isStopped: () => done })
+paired.catch(() => {}) // di-await nanti; ini mencegah unhandled rejection
+const postPairReconnect = waitPostPairReconnect(client, {
+  startAfter: paired,
+  timeoutMs: POST_PAIR_TIMEOUT_MS
+})
 
 console.log('Menghubungkan untuk pairing…')
 try {
@@ -174,18 +159,35 @@ try {
     await finish(0, `Sesi aktif sebagai ${existing}.`)
   } else {
     console.log('Menunggu QR / kode pairing…')
-    const credentials = await waitForPairing()
-    console.log('Menunggu sesi terdaftar (registered) sebelum menutup koneksi…')
-    const registered = await waitRegistered()
-    if (!registered) {
-      console.log('Peringatan: sesi belum terdaftar, tetap menutup setelah batas waktu.')
+    const credentials = await paired
+    console.log('Menunggu reconnect pasca-pairing (registered) sebelum menutup koneksi…')
+    console.log('Jangan tutup terminal sampai muncul "Sesi aktif".')
+    const reconnected = await postPairReconnect
+    if (!reconnected) {
+      console.error(
+        `pairing belum selesai: reconnect pasca-pairing (isNewLogin) tidak terlihat dalam ${POST_PAIR_TIMEOUT_MS / 1000} dtk.`
+      )
+      console.error('Hapus device yang gagal di HP, lalu jalankan npm start lagi.')
+      await finish(1)
+    } else {
+      clearTimeout(timer)
+      await finish(0, `Sesi aktif sebagai ${credentials?.meJid ?? '(jid tidak diketahui)'}.`)
     }
-    clearTimeout(timer)
-    await finish(0, `Sesi aktif sebagai ${credentials?.meJid ?? '(jid tidak diketahui)'}.`)
   }
 } catch (error) {
   clearTimeout(timer)
   if (!done) {
+    if (error?.isLogout) {
+      console.error(
+        'Sesi tersimpan sudah di-logout dari HP. Hapus .state/ lalu jalankan npm start untuk pairing ulang.'
+      )
+    }
+    const reason = error?.reason
+    if (reason === 'failure_not_authorized' || reason === 'failure_locked') {
+      console.error(
+        'Sesi tersimpan sudah tidak valid di server. Hapus .state/ lalu jalankan npm start untuk pairing ulang.'
+      )
+    }
     console.error('pairing gagal:', error?.stack ?? error)
     await finish(1)
   }

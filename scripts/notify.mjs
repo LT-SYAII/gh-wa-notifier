@@ -16,7 +16,8 @@ import { resolve } from 'node:path'
 import { fetchUserEvents, GitHubApiError } from '../lib/github.mjs'
 import { normalizeEvents, formatMessage } from '../lib/format.mjs'
 import { splitFresh, mergeSeen, parseState, serializeState } from '../lib/dedupe.mjs'
-import { STATE_DIR } from '../lib/wa-client.mjs'
+import { waitForConnection } from '../lib/connection.mjs'
+import { STATE_DIR, hardenStateFile } from '../lib/wa-client.mjs'
 
 const SEEN_FILE = resolve(STATE_DIR, 'seen.json')
 const DEFAULT_TARGET = '120363428696297330@newsletter'
@@ -46,39 +47,6 @@ function writeSeen(state) {
   writeFileSync(SEEN_FILE, serializeState(state))
 }
 
-/** Tunggu event `open` atau `close` sesuai batas waktu. */
-function waitForConnection(client, { isPairing = false } = {}) {
-  return new Promise((resolvePromise, reject) => {
-    let settled = false
-    const finish = (event) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      client.off('connection', onConnection)
-      if (event.status === 'open') {
-        resolvePromise(event)
-        return
-      }
-      const error = new Error(
-        `koneksi WhatsApp ditutup (${event.reason}, isLogout=${event.isLogout})`
-      )
-      error.isLogout = event.isLogout
-      error.reason = event.reason
-      reject(error)
-    }
-    const onConnection = (event) => {
-      if (event.status === 'close' || (!isPairing && event.status === 'open')) finish(event)
-    }
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      client.off('connection', onConnection)
-      reject(new Error(`timeout ${CONNECT_TIMEOUT_MS}ms menunggu koneksi WhatsApp`))
-    }, CONNECT_TIMEOUT_MS)
-    client.on('connection', onConnection)
-  })
-}
-
 const FATAL_REASONS = new Set([
   'stream_error_replaced',
   'stream_error_device_removed',
@@ -97,13 +65,19 @@ const FATAL_REASONS = new Set([
  */
 async function connectWithRetry(client, maxAttempts = 3) {
   for (let attempt = 1; ; attempt += 1) {
+    const waiter = waitForConnection(client, { timeoutMs: CONNECT_TIMEOUT_MS })
     try {
-      const open = waitForConnection(client)
       await client.connect()
-      return await open
+      if (!client.getCredentials()?.meJid) {
+        const error = new Error('sesi WhatsApp belum di-pair: jalankan npm start lalu ulangi')
+        error.fatal = true
+        throw error
+      }
+      return await waiter.promise
     } catch (error) {
+      waiter.cancel()
       const reason = error.reason
-      const fatal = error.isLogout || FATAL_REASONS.has(reason) || attempt >= maxAttempts
+      const fatal = error.fatal || error.isLogout || FATAL_REASONS.has(reason) || attempt >= maxAttempts
       if (fatal) throw error
       const delayMs = 1000 * 2 ** attempt
       log(`connect gagal (${error.message}), ulangi dalam ${delayMs}ms (percobaan ${attempt + 1}/${maxAttempts})`)
@@ -126,6 +100,7 @@ async function sendWhatsApp(text) {
   try {
     log('connect ke WhatsApp…')
     await connectWithRetry(client)
+    hardenStateFile()
     log('terhubung, mengirim ke', maskJid(target))
 
     const result = target.endsWith('@newsletter')

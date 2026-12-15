@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/LT-SYAII/gh-wa-notifier/actions/workflows/notify.yml"><img alt="notify workflow" src="https://github.com/LT-SYAII/gh-wa-notifier/actions/workflows/notify.yml/badge.svg" /></a>
-  <img alt="node" src="https://img.shields.io/badge/node-%3E%3D20.9-339933?logo=nodedotjs&logoColor=white" />
+  <img alt="node" src="https://img.shields.io/badge/node-%3E%3D22.13.0-339933?logo=nodedotjs&logoColor=white" />
   <img alt="whatsapp" src="https://img.shields.io/badge/output-WhatsApp%20Channel-25D366?logo=whatsapp&logoColor=white" />
   <img alt="zapo-js" src="https://img.shields.io/badge/wa-zapo--js-7c3aed" />
   <img alt="github actions" src="https://img.shields.io/badge/ci-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white" />
@@ -191,6 +191,11 @@ Poin penting yang membentuk desain:
 - Pairing dilakukan sekali lewat `auth_qr` (scan) atau kode 8 digit
   (`requestPairingCode`). Setelah `auth_paired`, kredensial disimpan di store
   dan `connect()` berikutnya tidak perlu pairing.
+- `auth_paired` **bukan akhir pairing**: server mengirim `stream:error` 515,
+  lalu library reconnect dan login sebagai registered device. `pair.mjs`
+  menunggu event `connection` `open` dengan `isNewLogin: true` sebelum
+  `disconnect()`. Menutup socket lebih awal membatalkan restart itu dan
+  device bisa terdaftar tanpa key-index lalu dihapus WhatsApp.
 - `sessionId` (`lt-notifier`) adalah kunci durable. Mengubahnya = membuang
   kredensial lama.
 - `disconnect()` menutup socket, mem-flush write-behind, dan **mempertahankan**
@@ -292,12 +297,18 @@ kehilangan event.
 │   └── pair.mjs                  # pairing WhatsApp sekali (readline / QR)
 ├── lib/
 │   ├── wa-client.mjs             # store SQLite + WaClient
+│   ├── pairing.mjs               # wait auth_paired / reconnect pasca-pairing
+│   ├── connection.mjs            # waiter event connection yang bisa dibatalkan
 │   ├── github.mjs                # Events API + ETag + error terstruktur
 │   ├── format.mjs                # event -> teks pesan (pure)
 │   └── dedupe.mjs                # state seen-id (pure)
 ├── test/
 │   ├── format.test.mjs
-│   └── dedupe.test.mjs
+│   ├── dedupe.test.mjs
+│   ├── pairing.test.mjs
+│   ├── connection.test.mjs
+│   ├── wa-client.test.mjs
+│   └── e2e-pairing.test.mjs
 ├── AGENTS.md                     # kontrak kerja untuk agent
 ├── README.md
 └── package.json
@@ -327,8 +338,9 @@ Variable Actions: `WA_TARGET_JID` (opsional).
 | Event per pesan | 5 | `MAX_SHOWN` di `format.mjs` |
 | Id yang disimpan | 1000 | `DEFAULT_LIMIT` di `dedupe.mjs` |
 | Event per fetch | 100 | `perPage` di `github.mjs` |
-| Timeout connect | 60 detik | `CONNECT_TIMEOUT_MS` di `notify.mjs` |
-| Timeout pairing | 5 menit | `PAIR_TIMEOUT_MS` di `pair.mjs` |
+| Timeout menunggu `connection` open | 60 detik | `CONNECT_TIMEOUT_MS` di `notify.mjs` |
+| Timeout pairing | 10 menit | `PAIR_TIMEOUT_MS` di `pair.mjs` |
+| Timeout reconnect pasca-pairing | 60 detik | `POST_PAIR_TIMEOUT_MS` di `pair.mjs` |
 | Timeout job Actions | 10 menit | `notify.yml` |
 | Interval cron minimum | 5 menit | batas GitHub |
 
@@ -359,6 +371,12 @@ PAIR_PHONE=628123456789 npm run pair
 
 Akun yang di-pair harus **admin channel** target. State tersimpan di
 `.state/state.sqlite` (gitignored).
+
+> [!IMPORTANT]
+> Setelah memasukkan kode/scan QR, jangan tutup terminal saat muncul
+> "Berhasil pairing". Proses masih menunggu reconnect pasca-pairing dan baru
+> selesai saat mencetak "Sesi aktif sebagai …". Menutup lebih awal membuat
+> device terdaftar tanpa key-index dan bisa dihapus WhatsApp.
 
 ### 3. Seed state untuk Actions
 
@@ -483,7 +501,7 @@ Model ancaman singkat:
 ## Testing
 
 ```bash
-npm test      # node --test, 21 test
+npm test      # node --test, 34 test (termasuk E2E fake-server)
 npm run check # syntax check script
 npm run lint:md
 ```
@@ -492,12 +510,17 @@ npm run lint:md
 | --- | --- |
 | `format.mjs` | Unit test untuk semua jenis event, collapse, batas 5 baris, escaping, tanpa emoji |
 | `dedupe.mjs` | Unit test untuk split, merge, limit, file rusak, round-trip |
+| `pairing.mjs` | Unit test EventEmitter untuk auth_paired, close 515, close fatal, dan syarat `isNewLogin` |
+| `connection.mjs` | Unit test open/close/timeout/cancel tanpa koneksi WhatsApp |
+| `e2e-pairing.test.mjs` | E2E `@zapo-js/fake-server`: Noise, pair-device/success, 515, reconnect `isNewLogin`, kredensial tetap setelah disconnect |
 | `github.mjs` | Diuji live lewat `--dry-run` dengan token asli (bukan mock) |
 | `notify.mjs` | Jalur fetch + format + bootstrap diverifikasi lewat `--dry-run` |
-| `wa-client.mjs` | Smoke test konstruksi store/client dan ketersediaan `newsletter.send` |
+| `wa-client.mjs` | Unit smoke: store SQLite, sessionId, `newsletter.send`/`message.send` tersedia |
 | Pengiriman sungguhan | Belum; butuh pairing dari HP |
 
-E2E lokal tanpa akun asli bisa memakai `@zapo-js/fake-server` (belum dipasang).
+E2E pairing memakai `@zapo-js/fake-server` (dev dependency): protokol Noise/Signal
+sungguhan, tanpa akun WhatsApp asli dan tanpa risiko ban. Pengiriman ke channel
+sungguhan tetap butuh pairing dari HP.
 
 ## Troubleshooting
 
@@ -505,6 +528,7 @@ E2E lokal tanpa akun asli bisa memakai `@zapo-js/fake-server` (belum dipasang).
 | --- | --- | --- |
 | `GH_PAT belum diset` | secret/env tidak ada | set `GH_PAT` |
 | `LOGOUT terdeteksi` | device di-unlink dari HP | pairing ulang `npm start` |
+| Device tertaut lalu hilang | socket ditutup sebelum reconnect pasca-pairing | pakai `pair.mjs` terbaru; tunggu sampai reconnect selesai |
 | `Tidak ada state WhatsApp` | cache kosong, seed hilang | upload seed atau pairing ulang |
 | `403 rate_limited_or_forbidden` | rate limit token | tunggu reset, cek token |
 | `timeout 60000ms menunggu koneksi` | jaringan/WhatsApp lambat | ulangi, cek koneksi |
@@ -533,7 +557,8 @@ GH_PAT="$(gh auth token)" npm run notify -- --dry-run
 
 Konvensi:
 
-- Node 20+ ESM (`.mjs`), tanpa framework.
+- Node 22.13+ ESM (`.mjs`), tanpa framework. `node:sqlite` dipakai lewat
+  `driver: 'auto'`; di Node lebih lama pasang `better-sqlite3`.
 - Fungsi murni wajib punya unit test.
 - Id GitHub diperlakukan sebagai string.
 - Error keluar dengan struktur `{ code, status, url, body }`.
@@ -568,11 +593,12 @@ Konvensi:
 
 | Bagian | Status |
 | --- | --- |
-| Unit test `format` + `dedupe` | lolos: 21/21 |
+| Unit test `format` + `dedupe` + `pairing` + `connection` + `wa-client` | lolos: 34/34 |
+| E2E pairing `@zapo-js/fake-server` (pair-success, 515, `isNewLogin`) | lolos, tanpa akun asli |
 | Fetch Events API live + format pesan (`--dry-run`) | teruji dengan akun LT-SYAII |
 | Store SQLite + konstruksi `WaClient` + `newsletter.send` | smoke test lolos |
-| Pairing: koneksi dan render QR | teruji live (`npm start`) |
-| Kirim ke channel WhatsApp sungguhan | belum (butuh scan QR dari HP) |
+| Kode pairing tampil live (`npm start`) | teruji; penyelesaian pairing nyata belum diverifikasi ulang setelah fix |
+| Kirim ke channel WhatsApp sungguhan | belum (butuh pairing ulang dari HP) |
 | Run penuh di GitHub Actions | belum (butuh secrets + seed state) |
 
 ---

@@ -36,15 +36,21 @@ Library WhatsApp: **zapo.to / `zapo-js`** (implementasi protokol WhatsApp Web un
 | `pino` (via `createPinoLogger`) | Logging terstruktur | `pretty: false` di CI |
 | `qrcode-terminal` | Render QR untuk `pair.mjs` lokal | Tidak dipakai di Actions |
 | `@zapo-js/fake-server` | E2E test tanpa WhatsApp asli | Dev dependency |
-| `node:test`, `node:assert`, `fetch` | Test & HTTP | Bawaan Node 20+ |
+| `node:test`, `node:assert`, `fetch` | Test & HTTP | Bawaan Node 22.13+ |
 
-Tidak ada axios, tidak ada framework. Runtime Node 20+ ESM (`.mjs`).
+Tidak ada axios, tidak ada framework. Runtime Node 22.13+ ESM (`.mjs`);
+`@zapo-js/store-sqlite` memakai `node:sqlite` (butuh Node 22.13+) lewat
+`driver: 'auto'`, atau pasang `better-sqlite3` untuk runtime lebih lama.
 
 ## 4. Cara Kerja zapo-js (yang wajib dipahami agent)
 - zapo meniru WhatsApp Web sebagai **companion device**; pairing sekali
   lewat `auth_qr` (scan) atau `requestPairingCode(nomor)` setelah event
-  `auth_pairing_required`. Setelah `auth_paired`, kredensial tersimpan di
-  store dan `connect()` berikutnya tidak perlu scan.
+  `auth_pairing_required` / QR pertama. Setelah `auth_paired`, kredensial
+  tersimpan di store dan `connect()` berikutnya tidak perlu scan.
+- `auth_paired` **bukan akhir pairing**: server mengirim `stream:error` 515,
+  client reconnect dan login sebagai registered device, lalu memancarkan
+  `connection` open dengan `isNewLogin: true`. Jangan tutup socket sebelum
+  event itu (`lib/pairing.mjs`).
 - `sessionId` adalah **kunci durable** sesi. Mengubahnya = orphan kredensial.
   Gunakan satu konstanta, mis. `lt-notifier`.
 - `disconnect()` = tutup socket, kredensial tetap (dipakai untuk shutdown).
@@ -66,9 +72,11 @@ Tidak ada axios, tidak ada framework. Runtime Node 20+ ESM (`.mjs`).
 - Batas feed: ± 90 hari / maksimal 300 event terakhir → cukup untuk polling 5 menit.
 - Rate limit authenticated 5000/jam; simpan `ETag` dan kirim `If-None-Match`
   agar respons 304 tidak memakan kuota.
-- Event yang diambil (filter di `lib/github.mjs`):
-  - `PushEvent` → `payload.ref`, `payload.commits[]`, `payload.after`,
-    banding URL `after...before` per repo.
+- Event yang diambil (filter di `lib/format.mjs`):
+  - `PushEvent` → `payload.ref`, `payload.head`, `payload.before`,
+    `payload.commits[]` bila ada. Feed nyata sering tidak mengirim `after`
+    maupun daftar commit, jadi fallback ke short SHA `head` dan URL banding
+    `before...head` per repo.
   - `CreateEvent` → `payload.ref_type` = `branch` / `tag`.
   - `PullRequestEvent` → `opened`, `closed` + `payload.pull_request.merged`.
   - `ReleaseEvent` → `published`.
@@ -85,9 +93,15 @@ scripts/notify.mjs            # orkestrasi: fetch -> filter -> connect -> send
 lib/github.mjs                # fetch events + filter jenis event
 lib/format.mjs                # pure: event -> teks pesan WA
 lib/dedupe.mjs                # pure: merge seen-id berbatas ukuran
-lib/wa.mjs                    # WaClient + store sqlite + kirim + disconnect
+lib/pairing.mjs               # pure-ish: tunggu paired + reconnect pasca-pairing
+lib/connection.mjs            # pure-ish: waiter event connection (bisa cancel)
+lib/wa-client.mjs             # WaClient + store sqlite + kirim + disconnect
 test/format.test.mjs
 test/dedupe.test.mjs
+test/pairing.test.mjs
+test/connection.test.mjs
+test/wa-client.test.mjs
+test/e2e-pairing.test.mjs
 .state/                       # runtime, TIDAK pernah di-commit (gitignore)
 ```
 
@@ -101,8 +115,9 @@ test/dedupe.test.mjs
 3. Filter event menarik, buang id yang sudah ada di `seen.json`
    (`lib/dedupe.mjs`).
 4. Tidak ada event baru → selesai tanpa connect ke WhatsApp (hemat waktu & risiko).
-5. `client.connect()` dengan timeout (± 60 detik) dan retry berbackoff maks 3x
-   selama `isLogout` false.
+5. `client.connect()` (timeout socket internal library), lalu tunggu event
+   `connection` open dengan batas ± 60 detik; retry berbackoff maks 3x selama
+   `isLogout` false.
 6. Tunggu `connection` status `open`; target JID = `WA_TARGET_JID`
    (default `120363428696297330@newsletter`).
 7. Kirim satu pesan ringkas lewat `client.newsletter.send(jid, teks)` untuk
@@ -165,10 +180,12 @@ Tidak ada token, nomor, atau state mentah di kode/commit. Workflow memakai
 - Retry/backoff hanya untuk error transien terbukti (429/5xx, timeout), berbatas.
 - Error keluarkan struktur jelas: `{ code, status, url, body }`.
 - Log tanpa PII; level `info` di CI.
-- E2E lokal bisa memakai `@zapo-js/fake-server` (tanpa risiko akun asli).
+- E2E pairing wajib lewat `@zapo-js/fake-server` (dev dependency), bukan akun asli:
+  `test/e2e-pairing.test.mjs` memverifikasi pair-success, 515, dan reconnect
+  `isNewLogin` tanpa risiko ban.
 - `.gitignore`: `.state/`, `*.sqlite`, `.env`, `node_modules/`.
-- `@zapo-js/store-sqlite` butuh `better-sqlite3` (native) sebagai peer dependency;
-  di workflow siapkan `actions/setup-node` dengan cache npm.
+- `@zapo-js/store-sqlite` memakai `driver: 'auto'`: `better-sqlite3` bila
+  terpasang, jika tidak `node:sqlite` (butuh Node 22.13+ / Bun 1.4+).
 
 ## 12. Biaya & Batasan Operasional
 - Repo private: tiap run schedule memakan menit Actions (minimal ± 1 menit/run,
