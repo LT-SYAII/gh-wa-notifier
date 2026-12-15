@@ -1,0 +1,65 @@
+name: notify
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# SQLite hanya aman satu penulis: jangan pernah dua run paralel.
+concurrency:
+  group: wa-notify
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Restore WhatsApp state
+        uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: wa-state-${{ github.run_id }}
+          restore-keys: wa-state-
+
+      - name: Seed state from release asset (cache kosong)
+        if: hashFiles('.state/state.sqlite') == ''
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          WA_STATE_PASSPHRASE: ${{ secrets.WA_STATE_PASSPHRASE }}
+        run: |
+          if [ -z "$WA_STATE_PASSPHRASE" ]; then
+            echo "::error::Tidak ada state WhatsApp (cache kosong) dan WA_STATE_PASSPHRASE tidak diset. Jalankan 'npm run pair' lalu upload seed."
+            exit 1
+          fi
+          mkdir -p .state
+          gh release download wa-state --pattern 'state.sqlite.gpg' --dir /tmp/seed --clobber
+          gpg --batch --yes --passphrase "$WA_STATE_PASSPHRASE" \
+            -d -o .state/state.sqlite /tmp/seed/state.sqlite.gpg
+
+      - run: npm ci
+
+      - name: Kirim aktivitas GitHub ke WhatsApp
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_USER: LT-SYAII
+          WA_TARGET_JID: ${{ vars.WA_TARGET_JID || '120363428696297330@newsletter' }}
+          WA_LOG_LEVEL: info
+        run: node scripts/notify.mjs
+
+      - name: Save WhatsApp state
+        if: always() && hashFiles('.state/state.sqlite') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .state
+          key: wa-state-${{ github.run_id }}
