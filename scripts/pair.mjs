@@ -34,20 +34,25 @@ async function askPhone() {
 
 const phone = await askPhone()
 
+let done = false
+
 const logger = {
   level: 'warn',
   trace() {},
   debug() {},
   info() {},
-  warn: (...args) => console.warn(...args),
-  error: (...args) => console.error(...args),
+  warn: (...args) => {
+    if (!done) console.warn(...args)
+  },
+  error: (...args) => {
+    if (!done) console.error(...args)
+  },
   child() {
     return this
   }
 }
 
 const client = createWaClient({ logger })
-let done = false
 
 async function finish(code, message) {
   if (done) return
