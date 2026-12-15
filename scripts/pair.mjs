@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * pair.mjs: pairing WhatsApp sekali (lokal), lalu keluar.
+ * pair.mjs: pairing WhatsApp sekali, lalu menjaga sesi tetap hidup.
  *
  * Cara pakai:
  *   npm start                            # interaktif: tanya nomor / scan QR
  *   PAIR_PHONE=628123456789 npm run pair   # tanpa prompt (non-interaktif)
+ *   npm start -- --once                  # keluar setelah pairing/sesi aktif
  *
  * State ditulis ke .state/state.sqlite (sessionId sama dengan produksi).
  * JANGAN jalankan di GitHub Actions.
@@ -14,9 +15,13 @@ import { stdin, stdout } from 'node:process'
 import qrcode from 'qrcode-terminal'
 import { createWaClient, createWaStore, hardenStateFile } from '../lib/wa-client.mjs'
 import { waitForPairing, waitPostPairReconnect } from '../lib/pairing.mjs'
+import { createReconnectController } from '../lib/reconnect.mjs'
 
 const PAIR_TIMEOUT_MS = 10 * 60_000
 const POST_PAIR_TIMEOUT_MS = 60_000
+const MAX_RECONNECT_ATTEMPTS = 8
+// `--once` berguna untuk script: berhenti setelah sesi aktif / pairing selesai.
+const keepAlive = !process.argv.includes('--once')
 
 // Satu-satunya warning runtime zapo yang tidak informatif untuk pengguna.
 const originalEmitWarning = process.emitWarning
@@ -59,6 +64,7 @@ async function askPhone() {
 }
 
 let done = false
+let phase = 'pairing' // pairing | running | closing
 
 const logger = {
   level: 'warn',
@@ -79,9 +85,24 @@ const logger = {
 const store = createWaStore()
 const client = createWaClient({ store, logger })
 
+const reconnect = createReconnectController({
+  client,
+  maxAttempts: MAX_RECONNECT_ATTEMPTS,
+  onSchedule: ({ attempt, maxAttempts, delayMs, reason }) => {
+    console.log(
+      `koneksi terputus (${reason}); reconnect ${attempt}/${maxAttempts} dalam ${delayMs}ms…`
+    )
+  },
+  onFatal: (error) => {
+    void finish(1, error.message)
+  }
+})
+
 async function finish(code, message) {
   if (done) return
   done = true
+  phase = 'closing'
+  reconnect.stop()
   if (message) console.log(message)
   try {
     await client.disconnect()
@@ -162,19 +183,30 @@ client.on('auth_paired', ({ credentials }) => {
 client.on('connection', (event) => {
   if (done) return // shutdown yang kita mulai sendiri
   if (event.status === 'close') {
+    // 515 saat pairing adalah reconnect rutin library, bukan masalah.
+    if (phase === 'pairing' && event.reason === 'stream_error_force_login') return
     console.log('koneksi ditutup:', event.reason, 'isLogout:', event.isLogout)
+    if (phase !== 'running') return
   }
+  // Saat running, controller yang memutuskan reconnect/fatal.
+  if (phase === 'running') reconnect.handleConnection(event)
 })
 
 const timer = setTimeout(async () => {
+  if (phase !== 'pairing') return
   console.error(`pairing timeout ${PAIR_TIMEOUT_MS / 1000} dtk, keluar.`)
   await finish(1)
 }, PAIR_TIMEOUT_MS)
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
-    await finish(0, 'dibatalkan.')
+    await finish(0, 'dihentikan.')
   })
+}
+
+/** Tahan proses tetap hidup sampai sinyal/exit (mode keep-alive). */
+function keepRunning() {
+  return new Promise(() => {})
 }
 
 // Dipasang sebelum connect() supaya event pairing/reconnect tidak terlewat.
@@ -191,7 +223,10 @@ try {
   const existing = client.getCredentials()?.meJid
   if (existing) {
     clearTimeout(timer)
-    await finish(0, `Sesi tersimpan aktif sebagai ${existing}.`)
+    phase = 'running'
+    console.log(`Sesi tersimpan aktif sebagai ${existing}.`)
+    if (!keepAlive) await finish(0)
+    else console.log('Sesi berjalan. Tekan Ctrl+C untuk keluar.')
   } else {
     console.log('Menunggu QR / kode pairing…')
     const credentials = await paired
@@ -206,9 +241,13 @@ try {
       await finish(1)
     } else {
       clearTimeout(timer)
-      await finish(0, `Sesi aktif sebagai ${credentials?.meJid ?? '(jid tidak diketahui)'}.`)
+      phase = 'running'
+      console.log(`Sesi aktif sebagai ${credentials?.meJid ?? '(jid tidak diketahui)'}.`)
+      if (!keepAlive) await finish(0)
+      else console.log('Sesi berjalan. Tekan Ctrl+C untuk keluar.')
     }
   }
+  if (keepAlive) await keepRunning()
 } catch (error) {
   clearTimeout(timer)
   if (!done) {

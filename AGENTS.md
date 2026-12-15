@@ -88,18 +88,20 @@ Satu repo notifier (private) berisi workflow + script.
 ```
 .github/workflows/notify.yml   # schedule */5m + workflow_dispatch
 package.json                  # type: module, scripts
-scripts/pair.mjs              # pairing QR/kode sekali, lokal
+scripts/pair.mjs              # pairing QR/kode + keep-alive (--once untuk keluar)
 scripts/notify.mjs            # orkestrasi: fetch -> filter -> connect -> send
 lib/github.mjs                # fetch events + filter jenis event
 lib/format.mjs                # pure: event -> teks pesan WA
 lib/dedupe.mjs                # pure: merge seen-id berbatas ukuran
 lib/pairing.mjs               # pure-ish: tunggu paired + reconnect pasca-pairing
 lib/connection.mjs            # pure-ish: waiter event connection (bisa cancel)
+lib/reconnect.mjs             # pure-ish: backoff keep-alive ala botwa
 lib/wa-client.mjs             # WaClient + store sqlite + kirim + disconnect
 test/format.test.mjs
 test/dedupe.test.mjs
 test/pairing.test.mjs
 test/connection.test.mjs
+test/reconnect.test.mjs
 test/wa-client.test.mjs
 test/e2e-pairing.test.mjs
 .state/                       # runtime, TIDAK pernah di-commit (gitignore)
@@ -148,6 +150,10 @@ Dua run paralel bisa merusak SQLite (single-writer rule).
   `state.sqlite-wal` dan seed (yang hanya mengenkripsi `state.sqlite`) kosong.
 - Bila sesi sudah terdaftar, `pair.mjs` melewati prompt nomor
   (`loadOrCreateCredentials()` + `getState().registered`, pola botwa).
+- Setelah sesi aktif, `pair.mjs` tetap hidup seperti botwa dan reconnect
+  berbackoff (`lib/reconnect.mjs`, maks 8 percobaan, 2-30 detik) untuk close
+  non-fatal. `--once` membuatnya keluar setelah pairing/sesi aktif.
+  Ctrl+C memanggil `disconnect()` + `store.destroy()`.
 - Seed awal: `.state/state.sqlite` dienkripsi (age/gpg symmetric, passphrase
   di secret `WA_STATE_PASSPHRASE`) dan disimpan sebagai release asset repo
   private. Workflow mengunduhnya hanya bila cache kosong.

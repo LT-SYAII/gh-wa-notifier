@@ -1,7 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { waitForConnection } from '../lib/connection.mjs'
+import {
+  computeReconnectDelay,
+  isFatalReason,
+  waitForConnection
+} from '../lib/connection.mjs'
 
 function fakeClient() {
   return new EventEmitter()
@@ -40,4 +44,21 @@ test('cancel melepas listener tanpa menyisakan error', () => {
   assert.equal(client.listenerCount('connection'), 0)
   // event setelah cancel tidak boleh memicu apa pun
   client.emit('connection', { status: 'close', reason: 'client_disconnected', isLogout: false })
+})
+
+test('computeReconnectDelay: eksponensial dan berbatas', () => {
+  assert.equal(computeReconnectDelay(1), 2_000)
+  assert.equal(computeReconnectDelay(2), 4_000)
+  assert.equal(computeReconnectDelay(3), 8_000)
+  assert.equal(computeReconnectDelay(10), 30_000)
+  assert.equal(computeReconnectDelay(0), 2_000)
+  assert.equal(computeReconnectDelay(2, { baseMs: 100, maxMs: 250 }), 200)
+})
+
+test('isFatalReason hanya untuk alasan yang tidak bisa dipulihkan', () => {
+  assert.equal(isFatalReason('stream_error_device_removed'), true)
+  assert.equal(isFatalReason('failure_banned'), true)
+  assert.equal(isFatalReason('stream_error_force_login'), false)
+  assert.equal(isFatalReason('connection_lost'), false)
+  assert.equal(isFatalReason(undefined), false)
 })

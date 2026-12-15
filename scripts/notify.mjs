@@ -16,7 +16,7 @@ import { resolve } from 'node:path'
 import { fetchUserEvents, GitHubApiError } from '../lib/github.mjs'
 import { normalizeEvents, formatMessage } from '../lib/format.mjs'
 import { splitFresh, mergeSeen, parseState, serializeState } from '../lib/dedupe.mjs'
-import { waitForConnection } from '../lib/connection.mjs'
+import { waitForConnection, isFatalReason } from '../lib/connection.mjs'
 import { STATE_DIR, hardenStateFile } from '../lib/wa-client.mjs'
 
 const SEEN_FILE = resolve(STATE_DIR, 'seen.json')
@@ -47,18 +47,6 @@ function writeSeen(state) {
   writeFileSync(SEEN_FILE, serializeState(state))
 }
 
-const FATAL_REASONS = new Set([
-  'stream_error_replaced',
-  'stream_error_device_removed',
-  'stream_error_force_logout',
-  'failure_not_authorized',
-  'failure_banned',
-  'failure_locked',
-  'failure_client_too_old',
-  'failure_bad_user_agent',
-  'primary_identity_key_change'
-])
-
 /**
  * Connect dengan retry berbackoff (docs reconnection): aman diulang selama
  * bukan logout/fatal. Maksimal `maxAttempts` percobaan per run.
@@ -76,8 +64,7 @@ async function connectWithRetry(client, maxAttempts = 3) {
       return await waiter.promise
     } catch (error) {
       waiter.cancel()
-      const reason = error.reason
-      const fatal = error.fatal || error.isLogout || FATAL_REASONS.has(reason) || attempt >= maxAttempts
+      const fatal = error.fatal || error.isLogout || isFatalReason(error.reason) || attempt >= maxAttempts
       if (fatal) throw error
       const delayMs = 1000 * 2 ** attempt
       log(`connect gagal (${error.message}), ulangi dalam ${delayMs}ms (percobaan ${attempt + 1}/${maxAttempts})`)

@@ -294,11 +294,12 @@ kehilangan event.
 ├── assets/icon.svg               # icon repo
 ├── scripts/
 │   ├── notify.mjs                # orkestrasi utama (--dry-run)
-│   └── pair.mjs                  # pairing WhatsApp sekali (readline / QR)
+│   └── pair.mjs                  # pairing + jaga sesi (readline / QR / --once)
 ├── lib/
 │   ├── wa-client.mjs             # store SQLite + WaClient
 │   ├── pairing.mjs               # wait auth_paired / reconnect pasca-pairing
-│   ├── connection.mjs            # waiter event connection yang bisa dibatalkan
+│   ├── connection.mjs            # waiter event connection + daftar reason fatal
+│   ├── reconnect.mjs             # backoff keep-alive ala botwa
 │   ├── github.mjs                # Events API + ETag + error terstruktur
 │   ├── format.mjs                # event -> teks pesan (pure)
 │   └── dedupe.mjs                # state seen-id (pure)
@@ -307,6 +308,7 @@ kehilangan event.
 │   ├── dedupe.test.mjs
 │   ├── pairing.test.mjs
 │   ├── connection.test.mjs
+│   ├── reconnect.test.mjs
 │   ├── wa-client.test.mjs
 │   └── e2e-pairing.test.mjs
 ├── AGENTS.md                     # kontrak kerja untuk agent
@@ -341,6 +343,7 @@ Variable Actions: `WA_TARGET_JID` (opsional).
 | Timeout menunggu `connection` open | 60 detik | `CONNECT_TIMEOUT_MS` di `notify.mjs` |
 | Timeout pairing | 10 menit | `PAIR_TIMEOUT_MS` di `pair.mjs` |
 | Timeout reconnect pasca-pairing | 60 detik | `POST_PAIR_TIMEOUT_MS` di `pair.mjs` |
+| Reconnect keep-alive | maks 8 percobaan, 2-30 detik | `lib/reconnect.mjs` |
 | Timeout job Actions | 10 menit | `notify.yml` |
 | Interval cron minimum | 5 menit | batas GitHub |
 
@@ -366,6 +369,14 @@ Prompt readline meminta nomor WhatsApp **hanya bila belum ada sesi tersimpan**:
 Bila `.state/state.sqlite` sudah berisi sesi terdaftar, nomor tidak ditanya
 lagi; script connect lalu mencetak "Sesi tersimpan aktif sebagai …".
 
+Setelah sesi aktif, `npm start` **tetap berjalan** seperti botwa: koneksi
+dijaga, dan bila terputus sementara ia reconnect berbackoff (maks 8 percobaan,
+delay 2-30 detik). Keluar dengan Ctrl+C. Untuk mode sekali jalan:
+
+```bash
+npm start -- --once
+```
+
 Non-interaktif:
 
 ```bash
@@ -379,7 +390,11 @@ Akun yang di-pair harus **admin channel** target. State tersimpan di
 > Setelah memasukkan kode/scan QR, jangan tutup terminal saat muncul
 > "Berhasil pairing". Proses masih menunggu reconnect pasca-pairing dan baru
 > selesai saat mencetak "Sesi aktif sebagai …". Menutup lebih awal membuat
-> device terdaftar tanpa key-index dan bisa dihapus WhatsApp.
+> device terdaftar tanpa key-index dan bisa dihapus WhatsApp. Setelah itu
+> proses tetap hidup sampai Ctrl+C.
+
+Untuk seed state, hentikan dulu dengan Ctrl+C (bukan kill paksa) agar
+`disconnect()` dan checkpoint WAL selesai.
 
 ### 3. Seed state untuk Actions
 
@@ -508,7 +523,7 @@ Model ancaman singkat:
 ## Testing
 
 ```bash
-npm test      # node --test, 35 test (termasuk E2E fake-server)
+npm test      # node --test, 45 test (termasuk E2E fake-server)
 npm run check # syntax check script
 npm run lint:md
 ```
@@ -518,7 +533,8 @@ npm run lint:md
 | `format.mjs` | Unit test untuk semua jenis event, collapse, batas 5 baris, escaping, tanpa emoji |
 | `dedupe.mjs` | Unit test untuk split, merge, limit, file rusak, round-trip |
 | `pairing.mjs` | Unit test EventEmitter untuk auth_paired, close 515, close fatal, dan syarat `isNewLogin` |
-| `connection.mjs` | Unit test open/close/timeout/cancel tanpa koneksi WhatsApp |
+| `connection.mjs` | Unit test open/close/timeout/cancel dan backoff tanpa koneksi WhatsApp |
+| `reconnect.mjs` | Unit test backoff, reset saat open, fatal/logout, batas percobaan, stop |
 | `e2e-pairing.test.mjs` | E2E `@zapo-js/fake-server`: Noise, pair-device/success, 515, reconnect `isNewLogin`, kredensial tetap setelah disconnect |
 | `github.mjs` | Diuji live lewat `--dry-run` dengan token asli (bukan mock) |
 | `notify.mjs` | Jalur fetch + format + bootstrap diverifikasi lewat `--dry-run` |
@@ -600,7 +616,7 @@ Konvensi:
 
 | Bagian | Status |
 | --- | --- |
-| Unit test `format` + `dedupe` + `pairing` + `connection` + `wa-client` | lolos: 35/35 |
+| Unit test `format` + `dedupe` + `pairing` + `connection` + `wa-client` | lolos: 45/45 |
 | E2E pairing `@zapo-js/fake-server` (pair-success, 515, `isNewLogin`) | lolos, tanpa akun asli |
 | Fetch Events API live + format pesan (`--dry-run`) | teruji dengan akun LT-SYAII |
 | Store SQLite + konstruksi `WaClient` + `newsletter.send` | smoke test lolos |
