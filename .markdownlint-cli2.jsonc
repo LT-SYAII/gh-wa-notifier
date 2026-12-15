@@ -1,0 +1,11 @@
+{
+  // Hanya README yang di-lint; AGENTS.md adalah dokumen kerja agent.
+  "config": {
+    "MD013": false,
+    "MD041": false,
+    "MD033": { "allowed_elements": ["p", "img", "h1", "sub", "br", "a", "details", "summary"] },
+    "MD024": { "siblings_only": true }
+  },
+  "globs": ["README.md"],
+  "ignores": ["node_modules/**", ".state/**"]
+}
