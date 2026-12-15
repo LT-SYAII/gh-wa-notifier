@@ -358,10 +358,13 @@ npm install
 npm start
 ```
 
-Prompt readline meminta nomor WhatsApp:
+Prompt readline meminta nomor WhatsApp **hanya bila belum ada sesi tersimpan**:
 
 - isi nomor (contoh `628123456789`) → kode 8 digit ditampilkan;
 - kosongkan → QR ditampilkan untuk scan (WhatsApp → Perangkat tertaut).
+
+Bila `.state/state.sqlite` sudah berisi sesi terdaftar, nomor tidak ditanya
+lagi; script connect lalu mencetak "Sesi tersimpan aktif sebagai …".
 
 Non-interaktif:
 
@@ -379,6 +382,10 @@ Akun yang di-pair harus **admin channel** target. State tersimpan di
 > device terdaftar tanpa key-index dan bisa dihapus WhatsApp.
 
 ### 3. Seed state untuk Actions
+
+Jalankan setelah proses pairing selesai: script menutup store sehingga WAL
+di-checkpoint ke `state.sqlite`. Menyalin/mengenkripsi saat proses masih
+berjalan bisa menghasilkan seed yang kehilangan kredensial terbaru.
 
 ```bash
 gpg --batch --yes --symmetric --cipher-algo AES256 \
@@ -501,7 +508,7 @@ Model ancaman singkat:
 ## Testing
 
 ```bash
-npm test      # node --test, 34 test (termasuk E2E fake-server)
+npm test      # node --test, 35 test (termasuk E2E fake-server)
 npm run check # syntax check script
 npm run lint:md
 ```
@@ -593,7 +600,7 @@ Konvensi:
 
 | Bagian | Status |
 | --- | --- |
-| Unit test `format` + `dedupe` + `pairing` + `connection` + `wa-client` | lolos: 34/34 |
+| Unit test `format` + `dedupe` + `pairing` + `connection` + `wa-client` | lolos: 35/35 |
 | E2E pairing `@zapo-js/fake-server` (pair-success, 515, `isNewLogin`) | lolos, tanpa akun asli |
 | Fetch Events API live + format pesan (`--dry-run`) | teruji dengan akun LT-SYAII |
 | Store SQLite + konstruksi `WaClient` + `newsletter.send` | smoke test lolos |

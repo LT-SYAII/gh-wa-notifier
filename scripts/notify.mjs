@@ -87,14 +87,15 @@ async function connectWithRetry(client, maxAttempts = 3) {
 }
 
 async function sendWhatsApp(text) {
-  const { createWaClient } = await import('../lib/wa-client.mjs')
+  const { createWaClient, createWaStore, hardenStateFile } = await import('../lib/wa-client.mjs')
   const { createPinoLogger } = await import('zapo-js')
 
   const logger = await createPinoLogger({
     level: process.env.WA_LOG_LEVEL ?? 'info',
     pretty: false
   })
-  const client = createWaClient({ logger })
+  const store = createWaStore()
+  const client = createWaClient({ store, logger })
   const target = process.env.WA_TARGET_JID || DEFAULT_TARGET
 
   try {
@@ -116,6 +117,13 @@ async function sendWhatsApp(text) {
     } catch (error) {
       log('peringatan: disconnect gagal:', error?.message ?? error)
     }
+    try {
+      // Checkpoint WAL ke state.sqlite sebelum proses keluar (seed/cache).
+      await store.destroy()
+    } catch (error) {
+      log('peringatan: store gagal ditutup:', error?.message ?? error)
+    }
+    hardenStateFile()
   }
 }
 

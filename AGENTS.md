@@ -142,6 +142,12 @@ Dua run paralel bisa merusak SQLite (single-writer rule).
   `npm run pair` → scan QR (WhatsApp → Linked devices) atau pairing code
   8 digit (nomor format internasional, tanpa `+`). Jangan pernah pairing dari Actions.
 - `pair.mjs` menulis `.state/state.sqlite` dengan `sessionId` yang sama seperti produksi.
+- Setelah pairing/batal, `pair.mjs` memanggil `client.disconnect()` lalu
+  `store.destroy()`: SQLite men-checkpoint WAL ke `state.sqlite` saat koneksi
+  terakhir ditutup. Tanpa itu, kredensial terbaru bisa hanya ada di
+  `state.sqlite-wal` dan seed (yang hanya mengenkripsi `state.sqlite`) kosong.
+- Bila sesi sudah terdaftar, `pair.mjs` melewati prompt nomor
+  (`loadOrCreateCredentials()` + `getState().registered`, pola botwa).
 - Seed awal: `.state/state.sqlite` dienkripsi (age/gpg symmetric, passphrase
   di secret `WA_STATE_PASSPHRASE`) dan disimpan sebagai release asset repo
   private. Workflow mengunduhnya hanya bila cache kosong.

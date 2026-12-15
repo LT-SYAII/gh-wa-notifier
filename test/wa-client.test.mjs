@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -38,6 +38,23 @@ test('createWaClient: store sqlite, sessionId, newsletter.send tersedia', async 
 
     await client.disconnect()
     await store.destroy()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('hardenStateFile mengetatkan permission db, wal, dan shm', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-harden-'))
+  const dbPath = join(dir, 'state.sqlite')
+  try {
+    for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      writeFileSync(file, 'x', { mode: 0o644 })
+    }
+    const { hardenStateFile } = await import('../lib/wa-client.mjs')
+    hardenStateFile(dbPath)
+    for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      assert.equal(statSync(file).mode & 0o777, 0o600, `${file} harus 0600`)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
