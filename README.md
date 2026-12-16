@@ -15,8 +15,8 @@
 
 Notifier **self-hosted**: memantau aktivitas akun GitHub-mu (push, branch/tag,
 PR, release) di semua repo, lalu mengirim ringkasannya ke WhatsApp channel atau
-chat pribadi. Jalankan sebagai daemon di VPS sendiri dengan sesi WhatsApp dan
-token GitHub milikmu sendiri.
+chat pribadi. Jalankan sebagai daemon di server sendiri (VPS, dedicated,
+atau mesin lokal) dengan sesi WhatsApp dan token GitHub milikmu sendiri.
 
 Bukan SaaS, bukan layanan resmi WhatsApp, dan tidak membutuhkan GitHub Actions
 untuk beroperasi.
@@ -169,7 +169,7 @@ Validasi dilakukan sebelum aplikasi mulai: field wajib kosong, JID tidak valid,
 atau interval di luar batas akan menghentikan proses dengan pesan jelas
 (exit code 78).
 
-## Deployment VPS (systemd)
+## Deployment server (systemd)
 
 Contoh unit ada di [`deploy/gh-wa-notifier.service`](deploy/gh-wa-notifier.service).
 
@@ -343,7 +343,7 @@ Model ancaman singkat:
 
 Hanya CI (`.github/workflows/ci.yml`) yang berjalan di GitHub Actions:
 `npm run check`, `npm test`, dan `npm run lint:md` pada push/PR. Tidak ada
-workflow runtime - operasional aplikasi sepenuhnya di VPS operator.
+workflow runtime - operasional aplikasi sepenuhnya di server operator.
 
 ## Batasan dan risiko
 
