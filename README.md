@@ -374,7 +374,7 @@ workflow runtime - operasional aplikasi sepenuhnya di server operator.
 ## Development
 
 ```bash
-npm test        # node --test (117 test)
+npm test        # node --test (120 test)
 npm run check   # syntax semua modul
 npm run lint:md
 ```
@@ -401,7 +401,7 @@ Struktur:
 
 | Bagian | Status |
 | --- | --- |
-| Unit/integration test (117) | lolos lokal |
+| Unit/integration test (120) | lolos lokal |
 | Dry-run live Events API | teruji |
 | Pairing nyata ke WhatsApp | butuh HP operator |
 | Kirim ke channel sungguhan | butuh sesi valid + admin channel |
