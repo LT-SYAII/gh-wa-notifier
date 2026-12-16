@@ -84,7 +84,7 @@ test('429 menghormati Retry-After', async () => {
   assert.deepEqual(sleeps, [2000])
 })
 
-test('403 rate limit tidak di-retry', async () => {
+test('403 tanpa indikasi rate limit tidak di-retry', async () => {
   const { sleeps, sleep } = recorder()
   let calls = 0
   await assert.rejects(
@@ -93,7 +93,7 @@ test('403 rate limit tidak di-retry', async () => {
       sleep,
       fetchImpl: async () => {
         calls += 1
-        return response(403, { body: 'rate limited' })
+        return response(403, { body: 'Forbidden: token lacks scope' })
       }
     }),
     (error) => {
@@ -185,4 +185,57 @@ test('retryDelayMs memakai X-RateLimit-Reset saat kuota habis', () => {
     { now: () => now, random: () => 0 }
   )
   assert.equal(delay, 5000)
+})
+
+test('403 rate limit (x-ratelimit-remaining 0) di-retry', async () => {
+  const { sleeps, sleep } = recorder()
+  let calls = 0
+  const now = 1_000_000
+  const result = await fetchUserEvents({
+    ...BASE,
+    sleep,
+    now: () => now,
+    fetchImpl: async () => {
+      calls += 1
+      if (calls === 1) {
+        return response(403, {
+          body: 'API rate limit exceeded',
+          headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(now / 1000 + 3) }
+        })
+      }
+      return response(200, { json: [] })
+    }
+  })
+  assert.equal(calls, 2)
+  assert.deepEqual(sleeps, [3000])
+  assert.equal(result.status, 200)
+})
+
+test('403 dengan Retry-After di-retry', async () => {
+  const { sleeps, sleep } = recorder()
+  let calls = 0
+  await fetchUserEvents({
+    ...BASE,
+    sleep,
+    fetchImpl: async () => {
+      calls += 1
+      return calls === 1
+        ? response(403, { body: 'secondary rate limit', headers: { 'retry-after': '5' } })
+        : response(200, { json: [] })
+    }
+  })
+  assert.deepEqual(sleeps, [5000])
+})
+
+test('403 tanpa indikasi rate limit tetap permanen', async () => {
+  const { sleeps, sleep } = recorder()
+  await assert.rejects(
+    fetchUserEvents({
+      ...BASE,
+      sleep,
+      fetchImpl: async () => response(403, { body: 'Resource not accessible by personal access token' })
+    }),
+    (error) => error.status === 403
+  )
+  assert.equal(sleeps.length, 0)
 })

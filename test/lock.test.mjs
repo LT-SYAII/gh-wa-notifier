@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { LOCK_FILE, StateLockError, acquireStateLock } from '../lib/lock.mjs'
 
 function tempDir() {
@@ -12,52 +13,65 @@ function tempDir() {
 test('lock kedua ditolak selama pemilik pertama hidup', () => {
   const dir = tempDir()
   try {
-    const first = acquireStateLock(dir, { pid: 111 })
+    const first = acquireStateLock(dir)
     assert.equal(existsSync(join(dir, LOCK_FILE)), true)
-    assert.throws(
-      () => acquireStateLock(dir, { pid: 222, isAlive: (pid) => pid === 111 }),
-      StateLockError
-    )
+    assert.throws(() => acquireStateLock(dir), StateLockError)
     first.release()
-    assert.equal(existsSync(join(dir, LOCK_FILE)), false)
+    // Setelah dilepas, lock bisa diambil lagi.
+    const second = acquireStateLock(dir)
+    second.release()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('lock basi dari proses mati dibersihkan otomatis', () => {
+test('lock otomatis tersedia lagi setelah koneksi pemilik ditutup (crash recovery)', () => {
   const dir = tempDir()
   try {
-    writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ pid: 999, startedAt: 'x' }))
-    const lock = acquireStateLock(dir, { pid: 123, isAlive: () => false })
-    assert.equal(JSON.parse(readFileSync(join(dir, LOCK_FILE), 'utf8')).pid, 123)
+    const path = join(dir, LOCK_FILE)
+    // Simulasikan proses lain yang memegang lock lalu mati: transaksi
+    // eksklusif di koneksi terpisah, ditutup tanpa cleanup khusus.
+    const other = new DatabaseSync(path)
+    other.exec('BEGIN EXCLUSIVE')
+    assert.throws(() => acquireStateLock(dir), StateLockError)
+    other.close() // seperti proses mati: OS melepas lock
+
+    const lock = acquireStateLock(dir)
     lock.release()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('release tidak menghapus lock milik proses lain', () => {
+test('release idempoten', () => {
   const dir = tempDir()
   try {
-    const lock = acquireStateLock(dir, { pid: 123 })
-    // Simulasikan lock diambil alih proses lain setelah release pertama.
-    writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ pid: 777 }))
+    const lock = acquireStateLock(dir)
     lock.release()
-    assert.equal(JSON.parse(readFileSync(join(dir, LOCK_FILE), 'utf8')).pid, 777)
+    lock.release()
+    const again = acquireStateLock(dir)
+    again.release()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test('release idempoten dan lock rusak dianggap basi', () => {
+test('dua proses paralel: hanya satu yang berhasil', async () => {
   const dir = tempDir()
   try {
-    writeFileSync(join(dir, LOCK_FILE), 'bukan json')
-    const lock = acquireStateLock(dir, { pid: 123 })
-    lock.release()
-    lock.release()
-    assert.equal(existsSync(join(dir, LOCK_FILE)), false)
+    const results = await Promise.allSettled(
+      Array.from({ length: 6 }, async () => {
+        // Yield agar percobaan benar-benar berselang-seling.
+        await new Promise((resolve) => setImmediate(resolve))
+        return acquireStateLock(dir)
+      })
+    )
+    const granted = results.filter((result) => result.status === 'fulfilled')
+    const denied = results.filter((result) => result.status === 'rejected')
+    assert.equal(granted.length, 1, 'hanya satu pemegang lock')
+    assert.equal(denied.length, 5)
+    for (const result of denied) assert.ok(result.reason instanceof StateLockError)
+    granted[0].value.release()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

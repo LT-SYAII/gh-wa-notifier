@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
+import { acquireStateLock } from '../lib/lock.mjs'
 
 /**
  * Integration test entry point nyata: startup gagal (belum paired, non-TTY)
@@ -34,7 +35,10 @@ test('start.mjs: startup gagal membersihkan lock dan store', { timeout: 120_000 
       2,
       `exit harus 2 (pairing required), dapat ${result.status}\nstdout:${result.stdout}\nstderr:${result.stderr}`
     )
-    assert.equal(existsSync(join(dir, 'notifier.lock')), false, 'lock harus dilepas')
+    // Lock SQLite tidak menghapus file saat release; yang penting lock bisa
+    // diambil lagi oleh proses berikutnya (tidak ada transaksi yang tertinggal).
+    const lock = acquireStateLock(dir)
+    lock.release()
     assert.equal(existsSync(join(dir, 'state.sqlite-wal')), false, 'WAL harus sudah checkpoint')
     assert.equal(existsSync(join(dir, 'state.sqlite-shm')), false, 'SHM harus ditutup')
 

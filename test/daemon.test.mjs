@@ -116,3 +116,34 @@ test('error siklus diisolasi dan polling lanjut', async () => {
   assert.ok(cycles >= 2)
   assert.ok(errors.some((entry) => entry.includes('siklus gagal')))
 })
+
+test('stop saat siklus berjalan menunggu pengiriman selesai sebelum menutup sesi', async () => {
+  const session = fakeSession()
+  let release
+  let startedResolve
+  const started = new Promise((resolve) => {
+    startedResolve = resolve
+  })
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: {
+      async runOnce() {
+        startedResolve()
+        await new Promise((resolve) => {
+          release = resolve
+        })
+      }
+    }
+  })
+  await daemon.start()
+  await started
+
+  const stopPromise = daemon.stop()
+  await tick(15)
+  assert.equal(session.closeCalls, 0, 'sesi tidak boleh ditutup saat pengiriman berjalan')
+
+  release()
+  await stopPromise
+  assert.equal(session.closeCalls, 1)
+})

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createNotificationCycle } from '../lib/cycle.mjs'
@@ -220,6 +220,20 @@ test('seen-store: file rusak dianggap kosong, round-trip benar', async () => {
     store.write({ ids: ['1'], etag: 'W/"a"' })
     assert.deepEqual(store.read(), { ids: ['1'], etag: 'W/"a"', exists: true })
     assert.ok(readFileSync(join(dir, 'seen.json'), 'utf8').includes('W/\\"a\\"'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('seen-store: penulisan atomik tanpa file sementara tertinggal', () => {
+  const dir = tempDir()
+  const path = join(dir, 'seen.json')
+  const store = createSeenStore(path)
+  try {
+    writeFileSync(path, JSON.stringify({ ids: ['lama'], etag: 'W/"old"' }))
+    store.write({ ids: ['baru'], etag: 'W/"new"' })
+    assert.deepEqual(readdirSync(dir), ['seen.json'], 'tidak boleh ada file .tmp tersisa')
+    assert.deepEqual(store.read().ids, ['baru'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

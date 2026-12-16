@@ -321,7 +321,7 @@ Contoh:
 - `.state/state.sqlite`: kredensial WhatsApp + Signal state (SQLite WAL,
   `state.sqlite-wal`, `state.sqlite-shm`). Permission `0700`/`0600`.
 - `.state/seen.json`: id event yang sudah dikirim + ETag.
-- `.state/notifier.lock`: mencegah dua proses menulis bersamaan.
+- `.state/notifier.lock.sqlite`: mencegah dua proses menulis bersamaan.
 - `sessionId` (`lt-notifier`) adalah kunci durable; mengubahnya berarti
   membuang kredensial lama.
 
@@ -374,7 +374,7 @@ CI (`.github/workflows/ci.yml`) menjalankan `npm run check`, `npm test`, dan
 | Gejala | Penyebab | Solusi |
 | --- | --- | --- |
 | `konfigurasi tidak valid` | `.env` belum lengkap | isi `GH_PAT`, `GH_USER`, `WA_TARGET_JID` |
-| `state sedang dipakai proses lain` | daemon lain masih hidup | hentikan proses itu; cek `.state/notifier.lock` |
+| `state sedang dipakai proses lain` | daemon lain masih hidup | hentikan proses itu; cek `.state/notifier.lock.sqlite` |
 | `belum ada sesi WhatsApp` | belum pairing | `npm run pair` |
 | `Device di-logout/unlink` | device dihapus dari HP | pairing ulang (`npm run pair`) |
 | `403 rate_limited_or_forbidden` | rate limit token | tunggu reset, cek scope token |
@@ -385,7 +385,7 @@ CI (`.github/workflows/ci.yml`) menjalankan `npm run check`, `npm test`, dan
 ## Development
 
 ```bash
-npm test        # node --test (104 test)
+npm test        # node --test (112 test)
 npm run check   # syntax semua modul
 npm run lint:md
 ```
@@ -411,7 +411,7 @@ Struktur:
 
 | Bagian | Status |
 | --- | --- |
-| Unit/integration test (104) | lolos lokal |
+| Unit/integration test (112) | lolos lokal |
 | Dry-run live Events API | teruji |
 | Pairing nyata ke WhatsApp | butuh HP operator |
 | Kirim ke channel sungguhan | butuh sesi valid + admin channel |
