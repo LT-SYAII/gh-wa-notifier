@@ -191,7 +191,9 @@ Tidak ada token, nomor, atau state mentah di kode/commit. Workflow memakai
 - ID event GitHub selalu diperlakukan sebagai **string** (hindari precision loss).
 - Retry/backoff hanya untuk error transien terbukti (429/5xx, timeout), berbatas.
 - Error keluarkan struktur jelas: `{ code, status, url, body }`.
-- Log tanpa PII; level `info` di CI.
+- Log tanpa PII; level `info` di CI. Log operasional memakai prefix scope
+  (`[github]`, `[dedupe]`, `[event]`, `[wa]`, `[state]`, …), JID selalu dimask,
+  dan tidak pernah mencetak token/kredensial.
 - E2E pairing wajib lewat `@zapo-js/fake-server` (dev dependency), bukan akun asli:
   `test/e2e-pairing.test.mjs` memverifikasi pair-success, 515, dan reconnect
   `isNewLogin` tanpa risiko ban.

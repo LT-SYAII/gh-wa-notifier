@@ -333,6 +333,35 @@ Environment variable:
 Secrets Actions: `GH_PAT`, `WA_STATE_PASSPHRASE`.
 Variable Actions: `WA_TARGET_JID` (opsional).
 
+### Log terminal
+
+Setiap langkah run tercetak dengan prefix scope, tanpa secret atau JID mentah:
+`[config]`, `[state]`, `[github]`, `[filter]`, `[dedupe]`, `[event]`,
+`[format]`, `[wa]`, `[bootstrap]`, `[dry-run]`.
+
+```text
+2026-… [config] user=LT-SYAII target=12036342…@newsletter dryRun=false state=/root/github-action/.state
+2026-… [config] trigger=schedule run=123456789 bootstrapSend=false
+2026-… [state] 412 id tersimpan, etag ada
+2026-… [github] GET /users/LT-SYAII/events?per_page=100 (if-none-match)
+2026-… [github] 200 OK (612.4ms) - 100 event mentah rate=4987/5000
+2026-… [filter] 92 menarik dari 100 mentah (push=40 create=8 pullrequest=5 release=2)
+2026-… [dedupe] 1 baru dari 92 menarik (412 id tersimpan)
+2026-… [event] + PushEvent · LT-SYAII/gh-wa-notifier · id=3027… · https://github.com/...
+2026-… [format] 214 karakter, 3 baris
+2026-… [wa] connect percobaan 1/3…
+2026-… [wa] connection open (isNewLogin=false)
+2026-… [wa] terhubung sebagai 6289…@s.whatsapp.net (2345.1ms)
+2026-… [wa] kirim 214 karakter ke 12036342…@newsletter via newsletter.send
+2026-… [wa] terkirim id=... attempts=1 (890.2ms)
+2026-… [wa] disconnect selesai (kredensial tetap tersimpan)
+2026-… [state] store ditutup, /root/github-action/.state/state.sqlite ter-checkpoint
+2026-… [state] 413 id tersimpan, etag diperbarui
+```
+
+Log library zapo (pino) mengikuti `WA_LOG_LEVEL`; set `debug` untuk detail
+protokol. Di GitHub Actions semua baris di atas muncul di log run.
+
 ## Batas dan konstanta
 
 | Konstanta | Nilai | Lokasi |
