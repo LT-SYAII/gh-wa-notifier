@@ -76,3 +76,76 @@ test('dua proses paralel: hanya satu yang berhasil', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('dua proses anak: hanya satu yang memegang lock', { timeout: 180_000 }, async () => {
+  const { spawn } = await import('node:child_process')
+  const { writeFileSync } = await import('node:fs')
+  const lockUrl = new URL('../lib/lock.mjs', import.meta.url).href
+  const dir = tempDir()
+  const children = []
+
+  const holder = `
+    import { acquireStateLock } from ${JSON.stringify(lockUrl)}
+    import { existsSync } from 'node:fs'
+    const lock = acquireStateLock(process.env.LOCK_DIR)
+    console.log('LOCKED')
+    while (!existsSync(process.env.LOCK_DIR + '/go')) {
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    lock.release()
+    console.log('RELEASED')
+  `
+  const contender = `
+    import { acquireStateLock } from ${JSON.stringify(lockUrl)}
+    try {
+      const lock = acquireStateLock(process.env.LOCK_DIR)
+      console.log('LOCKED')
+      lock.release()
+    } catch (error) {
+      console.log('DENIED:' + error.name)
+    }
+  `
+
+  const run = (code, onOutput) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+      env: { ...process.env, LOCK_DIR: dir }
+    })
+    children.push(child)
+    let out = ''
+    child.stdout.on('data', (chunk) => {
+      out += chunk
+      onOutput?.(out)
+    })
+    return new Promise((resolve, reject) => {
+      child.on('close', (status) => resolve({ out, status }))
+      child.on('error', reject)
+    })
+  }
+
+  try {
+    const holderDone = run(holder)
+    const holderLocked = await new Promise((resolve) => {
+      const child = children[0]
+      let out = ''
+      child.stdout.on('data', (chunk) => {
+        out += chunk
+        if (out.includes('LOCKED')) resolve()
+      })
+    })
+    assert.equal(holderLocked, undefined)
+
+    const contenderResult = await run(contender)
+    assert.match(contenderResult.out, /DENIED:StateLockError/)
+
+    writeFileSync(join(dir, 'go'), '')
+    const holderResult = await holderDone
+    assert.match(holderResult.out, /RELEASED/)
+
+    // Setelah holder selesai, lock bisa dipakai lagi.
+    const afterResult = await run(contender)
+    assert.match(afterResult.out, /LOCKED/)
+  } finally {
+    for (const child of children) child.kill('SIGKILL')
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

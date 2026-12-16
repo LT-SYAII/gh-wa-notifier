@@ -197,3 +197,17 @@ test('percobaan reconnect ter-reset setiap kali open berhasil', async () => {
   }
   assert.equal(fatalEvents.length, 0)
 })
+
+test('connect yang tidak pernah resolve tetap dibatasi timeout dan dibersihkan', async () => {
+  const client = new FakeClient()
+  // connect menggantung selamanya, seperti socket yang diam.
+  client.connect = () => new Promise(() => {})
+  const { session } = setup({ client, connectTimeoutMs: 20, maxConnectAttempts: 2 })
+
+  await assert.rejects(session.connect(), SessionFatalError)
+  assert.ok(client.disconnectCalls >= 1, 'connect yang menggantung harus dibatalkan lewat disconnect')
+  // Hanya listener milik session yang tersisa; listener waiter sudah dilepas.
+  assert.equal(client.listenerCount('connection'), 1)
+  await session.close()
+  assert.equal(client.listenerCount('connection'), 0)
+})

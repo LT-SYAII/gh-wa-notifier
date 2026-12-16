@@ -147,3 +147,75 @@ test('stop saat siklus berjalan menunggu pengiriman selesai sebelum menutup sesi
   await stopPromise
   assert.equal(session.closeCalls, 1)
 })
+
+function deferredSession() {
+  let resolveConnect
+  let rejectConnect
+  return {
+    connectCalls: 0,
+    closeCalls: 0,
+    connect() {
+      this.connectCalls += 1
+      return new Promise((resolve, reject) => {
+        resolveConnect = resolve
+        rejectConnect = reject
+      })
+    },
+    async close() {
+      this.closeCalls += 1
+    },
+    resolveConnect: () => resolveConnect(),
+    rejectConnect: (error) => rejectConnect(error)
+  }
+}
+
+test('stop saat connect berjalan: polling tidak pernah mulai, sesi ditutup sekali', async () => {
+  const session = deferredSession()
+  let cycles = 0
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: {
+      async runOnce() {
+        cycles += 1
+      }
+    }
+  })
+  const startPromise = daemon.start()
+  await tick(5)
+  const stopPromise = daemon.stop()
+  session.resolveConnect()
+  await startPromise
+  await stopPromise
+  await tick(20)
+  assert.equal(cycles, 0, 'polling tidak boleh mulai setelah shutdown diminta')
+  assert.equal(session.closeCalls, 1)
+})
+
+test('stop saat connect berjalan lalu connect reject: start tidak melempar', async () => {
+  const session = deferredSession()
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: { runOnce: async () => {} }
+  })
+  const startPromise = daemon.start()
+  await tick(5)
+  const stopPromise = daemon.stop()
+  session.rejectConnect(new Error('client_disconnected'))
+  await startPromise
+  await stopPromise
+  assert.equal(session.closeCalls, 1)
+})
+
+test('start setelah stop tidak melakukan apa-apa', async () => {
+  const session = fakeSession()
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: { runOnce: async () => {} }
+  })
+  await daemon.stop()
+  await daemon.start()
+  assert.equal(session.connectCalls, 0)
+})
