@@ -100,22 +100,31 @@ WA_TARGET_JID=1234567890@newsletter
 
 ## Pairing
 
-Sekali saja per server:
+Pairing dilakukan otomatis oleh `npm start` saat belum ada sesi WhatsApp.
+Cukup jalankan:
+
+```bash
+npm start
+```
+
+- Bila terminal TTY, kamu ditanya nomor WhatsApp (kode negara, tanpa `+`), lalu
+  kode 8 digit diketik di HP: **WhatsApp → Perangkat tertaut → Tautkan dengan
+  nomor telepon**. Kosongkan nomor untuk mode QR.
+- Headless (systemd/server tanpa TTY): isi `PAIR_PHONE` di `.env`; kode pairing
+  muncul di log dan kamu ketik di HP.
+- Setelah pairing sukses, daemon otomatis lanjut ke polling - tidak perlu
+  command lain. Jangan tutup terminal sebelum muncul pesan sesi aktif: library
+  harus menyelesaikan reconnect pasca-pairing (`isNewLogin`) sebelum socket
+  boleh ditutup.
+
+Pairing manual (tanpa menjalankan daemon) tetap tersedia:
 
 ```bash
 npm run pair
+PAIR_PHONE=628123456789 npm run pair
 ```
 
-- Terminal menanyakan nomor WhatsApp (kode negara, tanpa `+`), lalu menampilkan
-  kode 8 digit yang diketik di HP: **WhatsApp → Perangkat tertaut → Tautkan
-  dengan nomor telepon**. Kosongkan nomor untuk mode QR.
-- Non-interaktif: `PAIR_PHONE=628123456789 npm run pair`.
-- Setelah sukses, proses pairing keluar dengan sendirinya. Jangan tutup terminal
-  sebelum muncul pesan sesi aktif: library harus menyelesaikan reconnect
-  pasca-pairing (`isNewLogin`) sebelum socket boleh ditutup.
-
 State tersimpan di `.state/state.sqlite` (gitignored, permission ketat).
-Untuk mengelola sesi dari daemon, lihat `npm start` di bawah.
 
 ## Menjalankan
 
@@ -126,10 +135,10 @@ npm start
 ```
 
 Urutannya: validasi config → lock → buka store → pairing bila belum ada sesi
-(dan terminal TTY) → connect WhatsApp → polling GitHub tiap `POLL_INTERVAL_MS`
-→ kirim event baru → reconnect bila koneksi putus. Berhenti dengan Ctrl+C
-(graceful: poller dihentikan, siklus aktif ditunggu, disconnect, checkpoint WAL,
-lock dilepas).
+(TTY atau `PAIR_PHONE`) → connect WhatsApp → polling GitHub tiap
+`POLL_INTERVAL_MS` → kirim event baru → reconnect bila koneksi putus.
+Berhenti dengan Ctrl+C (graceful: poller dihentikan, siklus aktif ditunggu,
+disconnect, checkpoint WAL, lock dilepas).
 
 ### Satu siklus
 

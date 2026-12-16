@@ -69,12 +69,14 @@ async function main() {
 
   await client.auth.loadOrCreateCredentials()
   if (!config.dryRun && !client.getState().registered) {
-    if (!stdin.isTTY) {
+    // Pairing adalah langkah sementara di lifecycle yang sama, bukan proses
+    // terpisah: npm start menanganinya lalu lanjut ke polling.
+    const phone = await askPhone()
+    if (!phone && !stdin.isTTY) {
       throw new PairingRequiredError(
-        'belum ada sesi WhatsApp dan terminal bukan TTY. Jalankan npm run pair sekali di server.'
+        'belum ada sesi WhatsApp dan terminal bukan TTY. Isi PAIR_PHONE untuk pairing headless, atau jalankan npm run pair di terminal.'
       )
     }
-    const phone = await askPhone()
     await pairClient({ client, phone })
     // Setelah reconnect pasca-pairing selesai, mulai koneksi daemon yang bersih.
     await client.disconnect()
