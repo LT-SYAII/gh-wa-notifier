@@ -14,7 +14,7 @@
   <img alt="whatsapp" src="https://img.shields.io/badge/output-WhatsApp%20Channel-25D366?logo=whatsapp&logoColor=white" />
   <img alt="zapo-js" src="https://img.shields.io/badge/wa-zapo--js-7c3aed" />
   <img alt="github actions" src="https://img.shields.io/badge/ci-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white" />
-  <img alt="private" src="https://img.shields.io/badge/repo-private-6b7280?logo=github" />
+  <img alt="public" src="https://img.shields.io/badge/repo-public-2ea44f?logo=github" />
 </p>
 
 ---
@@ -90,7 +90,7 @@ flowchart LR
   F --> G[newsletter.send]
   G --> H[(Channel WhatsApp)]
   F --> I[disconnect + flush]
-  I --> J[(seen.json + Actions cache)]
+  I --> J[(seen.json + cache terenkripsi)]
 ```
 
 Komponen dan tanggung jawab:
@@ -134,13 +134,13 @@ sequenceDiagram
 
 Urutan detail:
 
-1. Restore state `.state/` dari Actions cache (atau seed terenkripsi dari release).
+1. Restore cache terenkripsi, dekripsi + validasi `.state/` (gagal = berhenti), atau seed terenkripsi dari release.
 2. Fetch event GitHub (dengan `If-None-Match` bila ada ETag).
 3. Normalisasi dan filter jenis event.
 4. Buang event yang id-nya sudah ada di `.state/seen.json`.
 5. Kalau kosong: tulis ETag baru, selesai tanpa membuka koneksi WhatsApp.
 6. Kalau ada: connect, tunggu `open`, kirim satu pesan ke channel, `disconnect`.
-7. Update `seen.json` hanya setelah kirim sukses, lalu simpan cache dengan key baru.
+7. Update `seen.json` hanya setelah kirim sukses, lalu enkripsi `.state` dan simpan cache dengan key baru.
 8. Exit code non-zero bila fetch/kirim gagal agar run terlihat merah.
 
 ## Sumber data: GitHub Events API
@@ -249,8 +249,8 @@ Algoritma `collapseEvents`:
    terakhir dipertahankan.
 4. Jenis event lain tidak digabung.
 
-Contoh: 3 push berturut-turut ke `LT-SYAII/Epistemeus@main` menjadi satu baris
-`*push* main di *LT-SYAII/Epistemeus*: d22c56a ↗ ...`.
+Contoh: 3 push berturut-turut ke `contoh/proyek@main` menjadi satu baris
+`*push* main di *contoh/proyek*: d22c56a ↗ ...`.
 
 ## State, dedupe, dan cache
 
@@ -282,9 +282,19 @@ stateDiagram-v2
   Aktif --> BelumPaired: isLogout (device di-unlink)
 ```
 
-Semantik pengiriman: **at-least-once**. State diperbarui setelah kirim sukses,
-jadi kegagalan di tengah bisa menyebabkan kiriman ganda, tetapi tidak
-kehilangan event.
+Semantik pengiriman: **at-least-once bersyarat**. State diperbarui setelah
+kirim sukses, jadi kegagalan di tengah bisa menyebabkan kiriman ganda, tetapi
+tidak kehilangan event yang sudah berhasil diambil dan diproses. Batasnya:
+Events API hanya menyimpan ±90 hari/300 event, feed bisa terlambat, dan satu
+poll hanya mengambil halaman pertama (lihat bagian Batasan).
+
+Cache Actions **hanya menyimpan ciphertext**: seluruh direktori `.state`
+diarsipkan lalu dienkripsi AES-256-GCM (scrypt dari `WA_STATE_PASSPHRASE`)
+oleh `scripts/state-crypt.mjs` sebelum `actions/cache/save`. Saat restore,
+arsip didekripsi dan divalidasi dulu; kalau gagal, workflow berhenti dan tidak
+menimpa state dengan direktori kosong. Key cache memakai prefix `wa-state-v2-`
+supaya cache plaintext versi lama tidak pernah didekripsi. Bila repo pernah
+punya cache `wa-state-` lama, hapus manual (`gh cache delete --all`).
 
 ## Struktur repo
 
@@ -294,7 +304,8 @@ kehilangan event.
 ├── assets/icon.svg               # icon repo
 ├── scripts/
 │   ├── notify.mjs                # orkestrasi utama (--dry-run)
-│   └── pair.mjs                  # pairing + jaga sesi (readline / QR / --once)
+│   ├── pair.mjs                  # pairing + jaga sesi (readline / QR / --once)
+│   └── state-crypt.mjs           # seal/open seluruh .state (AES-256-GCM)
 ├── lib/
 │   ├── wa-client.mjs             # store SQLite + WaClient
 │   ├── pairing.mjs               # wait auth_paired / reconnect pasca-pairing
@@ -310,6 +321,7 @@ kehilangan event.
 │   ├── connection.test.mjs
 │   ├── reconnect.test.mjs
 │   ├── wa-client.test.mjs
+│   ├── state-crypt.test.mjs
 │   └── e2e-pairing.test.mjs
 ├── AGENTS.md                     # kontrak kerja untuk agent
 ├── README.md
@@ -329,6 +341,8 @@ Environment variable:
 | `WA_STATE_DIR` | semua | `.state` | Lokasi state (berguna untuk preview terisolasi) |
 | `PAIR_PHONE` | pair | - | Nomor untuk pairing code, melewati prompt readline |
 | `BOOTSTRAP_SEND` | notify | - | `1` = kirim semua event lama pada run pertama |
+
+| `WA_STATE_PASSPHRASE` | semua | wajib di Actions | Passphrase enkripsi seed release **dan** cache state |
 
 Secrets Actions: `GH_PAT`, `WA_STATE_PASSPHRASE`.
 Variable Actions: `WA_TARGET_JID` (opsional).
@@ -479,8 +493,9 @@ Workflow `.github/workflows/notify.yml`:
 | Runner | `ubuntu-latest`, Node 22, `npm ci` |
 | Permission | `contents: read` |
 | Concurrency | grup `wa-notify`, `cancel-in-progress: false` |
-| Cache restore | `restore-keys: wa-state-` |
-| Cache save | key unik `wa-state-${{ github.run_id }}` (cache immutable) |
+| Cache restore | `restore-keys: wa-state-v2-` (isi: ciphertext) |
+| Cache save | key unik `wa-state-v2-${{ github.run_id }}-${{ github.run_attempt }}` (cache immutable) |
+| Enkripsi cache | AES-256-GCM + scrypt, passphrase `WA_STATE_PASSPHRASE`, seluruh direktori `.state` |
 | Seed fallback | unduh release `wa-state`, dekripsi GPG |
 | Timeout | 10 menit |
 
@@ -507,7 +522,7 @@ Model ancaman singkat:
 | Aset | Risiko bila bocor | Mitigasi |
 | --- | --- | --- |
 | `GH_PAT` | Membaca repo sesuai scope | Minimal scope, simpan di secrets, tidak pernah di log |
-| `state.sqlite` | Menyamar sebagai device WhatsApp | Gitignored, seed dienkripsi GPG, passphrase di secret |
+| `state.sqlite` | Menyamar sebagai device WhatsApp | Gitignored, seed dienkripsi GPG, cache Actions hanya ciphertext (AES-256-GCM), passphrase di secret |
 | Nomor/JID | PII | Dimask di log, tidak ditulis ke pesan |
 | Isi pesan | Info repo private | Target channel dikontrol pemilik |
 
@@ -515,7 +530,12 @@ Model ancaman singkat:
 - `.gitignore`: `.state/`, `*.sqlite`, `*.sqlite-*`, `*.gpg`, `.env*`, `coverage/`, `*.log`.
 - Kredensial WhatsApp (`WaAuthCredentials`) adalah kunci device: siapa pun yang
   memegangnya bisa menyamar. Perlakukan seperti password.
-- Repo dibuat private.
+- Cache Actions tidak pernah berisi `.state` plaintext: yang disimpan hanya
+  arsip tar terenkripsi. Cache plaintext versi lama (prefix `wa-state-`) harus
+  dihapus manual.
+- Repo bersifat public. Karena itu state WhatsApp tidak pernah disimpan
+  plaintext di cache/artifact: cache berisi ciphertext dan seed release
+  dienkripsi GPG.
 - Log memakai level pino tanpa mencetak kredensial.
 
 ## Batasan dan risiko
@@ -535,9 +555,9 @@ Model ancaman singkat:
 ## Biaya dan kuota
 
 - Cron 5 menit = **288 run/hari**.
-- Repo private memakai menit Actions; dengan durasi ±1 menit/run itu sekitar
-  288 menit/hari (≈ 8.600 menit/bulan). Repo public gratis, tetapi state lebih
-  aman di private.
+- Repo public: menit Actions untuk workflow di repo ini gratis. Kalau repo
+  dijadikan private, 288 run/hari (≈ 8.600 menit/bulan) akan melewati kuota
+  gratis dan bisa berbiaya.
 - Run tanpa event baru tetap membayar waktu checkout + fetch, tetapi tidak
   membuka WhatsApp.
 - Kuota cache Actions dibatasi (per repo); state sesi kecil (SQLite tunggal).
@@ -552,7 +572,7 @@ Model ancaman singkat:
 ## Testing
 
 ```bash
-npm test      # node --test, 45 test (termasuk E2E fake-server)
+npm test      # node --test, 50 test (termasuk E2E fake-server)
 npm run check # syntax check script
 npm run lint:md
 ```
@@ -645,7 +665,7 @@ Konvensi:
 
 | Bagian | Status |
 | --- | --- |
-| Unit test `format` + `dedupe` + `pairing` + `connection` + `wa-client` | lolos: 45/45 |
+| Unit test `format` + `dedupe` + `pairing` + `connection` + `wa-client` | lolos: 50/50 |
 | E2E pairing `@zapo-js/fake-server` (pair-success, 515, `isNewLogin`) | lolos, tanpa akun asli |
 | Fetch Events API live + format pesan (`--dry-run`) | teruji dengan akun LT-SYAII |
 | Store SQLite + konstruksi `WaClient` + `newsletter.send` | smoke test lolos |
@@ -656,5 +676,5 @@ Konvensi:
 ---
 
 <p align="center">
-  <sub>Private repository. Dibuat untuk LT-SYAII.</sub>
+  <sub>Public repository. Dibuat untuk LT-SYAII.</sub>
 </p>

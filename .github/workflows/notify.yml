@@ -26,12 +26,21 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Restore WhatsApp state
+      - name: Restore encrypted WhatsApp state
         uses: actions/cache/restore@v4
         with:
-          path: .state
-          key: wa-state-${{ github.run_id }}
-          restore-keys: wa-state-
+          path: .state-cache
+          key: wa-state-v2-${{ github.run_id }}
+          restore-keys: wa-state-v2-
+
+      - name: Decrypt cached WhatsApp state
+        if: hashFiles('.state-cache/**') != ''
+        env:
+          WA_STATE_PASSPHRASE: ${{ secrets.WA_STATE_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node scripts/state-crypt.mjs open .state-cache/state.bin .state
 
       - name: Seed state from release asset (cache kosong)
         if: hashFiles('.state/state.sqlite') == ''
@@ -39,15 +48,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_PAT }}
           WA_STATE_PASSPHRASE: ${{ secrets.WA_STATE_PASSPHRASE }}
         run: |
-          if [ -z "$WA_STATE_PASSPHRASE" ]; then
+          set -euo pipefail
+          if [ -z "${WA_STATE_PASSPHRASE:-}" ]; then
             echo "::error::Tidak ada state WhatsApp (cache kosong) dan WA_STATE_PASSPHRASE tidak diset. Jalankan 'npm run pair' lalu upload seed."
             exit 1
           fi
           umask 077
           mkdir -p .state
           gh release download wa-state --pattern 'state.sqlite.gpg' --dir /tmp/seed --clobber
-          gpg --batch --yes --passphrase "$WA_STATE_PASSPHRASE" \
+          printf '%s' "$WA_STATE_PASSPHRASE" | gpg --batch --yes --passphrase-fd 0 \
             -d -o .state/state.sqlite /tmp/seed/state.sqlite.gpg
+          rm -rf /tmp/seed
 
       - run: npm ci
 
@@ -61,9 +72,19 @@ jobs:
           umask 077
           node scripts/notify.mjs
 
-      - name: Save WhatsApp state
-        if: always() && hashFiles('.state/**') != ''
+      - name: Encrypt WhatsApp state
+        if: always() && hashFiles('.state/state.sqlite') != ''
+        env:
+          WA_STATE_PASSPHRASE: ${{ secrets.WA_STATE_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          rm -rf .state-cache
+          node scripts/state-crypt.mjs seal .state .state-cache/state.bin
+
+      - name: Save encrypted WhatsApp state
+        if: always() && hashFiles('.state-cache/state.bin') != ''
         uses: actions/cache/save@v4
         with:
-          path: .state
-          key: wa-state-${{ github.run_id }}
+          path: .state-cache
+          key: wa-state-v2-${{ github.run_id }}-${{ github.run_attempt }}

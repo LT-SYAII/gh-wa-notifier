@@ -1,8 +1,10 @@
 node_modules/
 .state/
+.state-cache/
 *.sqlite
 *.sqlite-*
 *.gpg
+*.bin
 .env
 .env.*
 coverage/

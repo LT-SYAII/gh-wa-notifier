@@ -83,13 +83,14 @@ Tidak ada axios, tidak ada framework. Runtime Node 22.13+ ESM (`.mjs`);
   - Abaikan `WatchEvent`, `ForkEvent`, `IssueCommentEvent` (kecuali diminta).
 
 ## 6. Arsitektur
-Satu repo notifier (private) berisi workflow + script.
+Satu repo notifier (public) berisi workflow + script.
 
 ```
 .github/workflows/notify.yml   # schedule */5m + workflow_dispatch
 package.json                  # type: module, scripts
 scripts/pair.mjs              # pairing QR/kode + keep-alive (--once untuk keluar)
 scripts/notify.mjs            # orkestrasi: fetch -> filter -> connect -> send
+scripts/state-crypt.mjs       # seal/open seluruh .state (AES-256-GCM)
 lib/github.mjs                # fetch events + filter jenis event
 lib/format.mjs                # pure: event -> teks pesan WA
 lib/dedupe.mjs                # pure: merge seen-id berbatas ukuran
@@ -104,14 +105,16 @@ test/connection.test.mjs
 test/reconnect.test.mjs
 test/wa-client.test.mjs
 test/e2e-pairing.test.mjs
+test/state-crypt.test.mjs
 .state/                       # runtime, TIDAK pernah di-commit (gitignore)
 ```
 
 ## 7. Alur Satu Run (`scripts/notify.mjs`)
-1. Restore state `.state/` dari Actions cache
-   (`actions/cache/restore`, `restore-keys: wa-state-`).
-   Jika kosong → unduh seed terenkripsi dari release asset dan dekripsi dengan
-   `WA_STATE_PASSPHRASE`; jika itu juga gagal → keluar dengan pesan jelas
+1. Restore cache **terenkripsi** (`.state-cache`, `restore-keys: wa-state-v2-`),
+   dekripsi + validasi ke `.state/` dengan `scripts/state-crypt.mjs`.
+   Gagal dekripsi = berhenti (jangan lanjut dengan state kosong).
+   Jika cache kosong → unduh seed terenkripsi dari release asset dan dekripsi
+   dengan `WA_STATE_PASSPHRASE`; jika itu juga gagal → keluar dengan pesan jelas
    "perlu pairing ulang".
 2. Fetch events (`lib/github.mjs`), simpan ETag baru.
 3. Filter event menarik, buang id yang sudah ada di `seen.json`
@@ -126,9 +129,11 @@ test/e2e-pairing.test.mjs
    JID `@newsletter` (atau `client.message.send` untuk chat pribadi), catat
    `{ id }` hasil kirim untuk log.
 8. Update `seen.json` **hanya setelah kirim sukses**, lalu
-   `client.disconnect()` di `finally` (flush store).
-9. Simpan cache dengan key unik `wa-state-${{ github.run_id }}`
-   (cache immutable, jadi key harus baru tiap run).
+   `client.disconnect()` + `store.destroy()` di `finally` (flush + checkpoint).
+9. Enkripsi seluruh `.state` ke `.state-cache/state.bin` lalu simpan cache
+   dengan key unik `wa-state-v2-${{ github.run_id }}-${{ github.run_attempt }}`
+   (cache immutable, jadi key harus baru tiap run). Cache tidak boleh berisi
+   plaintext.
 10. Exit code non-zero bila fetch/kirim gagal supaya run terlihat merah.
 
 Workflow wajib:
@@ -154,11 +159,19 @@ Dua run paralel bisa merusak SQLite (single-writer rule).
   berbackoff (`lib/reconnect.mjs`, maks 8 percobaan, 2-30 detik) untuk close
   non-fatal. `--once` membuatnya keluar setelah pairing/sesi aktif.
   Ctrl+C memanggil `disconnect()` + `store.destroy()`.
-- Seed awal: `.state/state.sqlite` dienkripsi (age/gpg symmetric, passphrase
-  di secret `WA_STATE_PASSPHRASE`) dan disimpan sebagai release asset repo
-  private. Workflow mengunduhnya hanya bila cache kosong.
+- Seed awal: `.state/state.sqlite` dienkripsi (gpg symmetric, passphrase
+  di secret `WA_STATE_PASSPHRASE`) dan disimpan sebagai release asset.
+  Karena repo ini public, passphrase harus kuat. Workflow mengunduhnya hanya
+  bila cache kosong.
 - Actions cache menyimpan state antar run, tetapi bisa hilang (eviction,
   tidak diakses lama) → bot berhenti sampai re-pair. Dokumentasikan di README.
+- Cache Actions **hanya ciphertext**: `scripts/state-crypt.mjs seal` membuat tar
+  seluruh `.state` lalu enkripsi AES-256-GCM (scrypt dari
+  `WA_STATE_PASSPHRASE`). Restore memakai `open` yang memvalidasi magic, auth
+  tag, isi tar, dan keberadaan `state.sqlite` sebelum mengganti `.state`.
+  Jangan pernah menyimpan `.state` plaintext di cache/artifact.
+- Key cache memakai prefix `wa-state-v2-`. Cache plaintext lama (`wa-state-`)
+  tidak didekripsi; hapus manual bila ada.
 - `connection` close dengan `isLogout: true` → buka issue/notifikasi alarm,
   jangan retry. Kredential sudah tidak valid.
 - Fallback bila sesi sering putus karena IP datacenter: jalankan sender di
@@ -202,8 +215,8 @@ Tidak ada token, nomor, atau state mentah di kode/commit. Workflow memakai
   terpasang, jika tidak `node:sqlite` (butuh Node 22.13+ / Bun 1.4+).
 
 ## 12. Biaya & Batasan Operasional
-- Repo private: tiap run schedule memakan menit Actions (minimal ± 1 menit/run,
-  288 run/hari). Repo public gratis, tetapi seed state & cache lebih aman di private.
+- Repo public: menit Actions gratis. Kalau dijadikan private, 288 run/hari
+  akan melewati kuota gratis.
 - Cron Actions sering telat 1–10 menit saat beban tinggi.
 - Handshake WhatsApp tiap run menambah beberapa detik latency.
 
