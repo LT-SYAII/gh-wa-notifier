@@ -211,3 +211,24 @@ test('connect yang tidak pernah resolve tetap dibatasi timeout dan dibersihkan',
   await session.close()
   assert.equal(client.listenerCount('connection'), 0)
 })
+
+test('close saat connect pending: sesi tidak hidup kembali walau koneksi berhasil', async () => {
+  const client = new FakeClient()
+  let resolveConnect
+  client.connect = () =>
+    new Promise((resolve) => {
+      resolveConnect = resolve
+    })
+  const { session } = setup({ client })
+
+  const pendingConnect = session.connect()
+  await tick()
+  const closing = session.close()
+  resolveConnect() // connect "berhasil" setelah close diminta
+  client.emit('connection', { status: 'open', isNewLogin: false })
+
+  await closing
+  await assert.rejects(pendingConnect, SessionFatalError)
+  assert.equal(session.state, 'closed')
+  assert.equal(client.disconnectCalls, 1)
+})

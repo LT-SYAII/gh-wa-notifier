@@ -7,7 +7,8 @@ const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function setup(options = {}) {
   const client = Object.assign(new EventEmitter(), {
-    connect: async () => {}
+    connect: async () => {},
+    disconnect: async () => {}
   })
   const scheduled = []
   const fatal = []
@@ -141,7 +142,7 @@ test('connect resolve tanpa event open: timeout lalu jadwalkan percobaan berikut
   assert.equal(scheduled.length, 1)
 
   const openTimer = [...pending.values()][0]
-  assert.equal(openTimer.ms, 10, 'harus menunggu open dengan batas waktu')
+  assert.ok(openTimer.ms > 0 && openTimer.ms <= 10, 'harus menunggu open dengan sisa waktu')
   pending.clear()
   openTimer.fn()
   assert.equal(scheduled.length, 2)
@@ -167,4 +168,14 @@ test('stop membatalkan timer open timeout', async () => {
   controller.stop()
   await new Promise((resolve) => setTimeout(resolve, 40))
   assert.equal(scheduled.length, 1)
+})
+
+test('client.connect yang tidak pernah resolve tetap di-timeout dan dijadwalkan ulang', async () => {
+  const { client, controller, scheduled } = setup({ openTimeoutMs: 15 })
+  client.connect = () => new Promise(() => {})
+  controller.handleConnection({ status: 'close', reason: 'connection_lost', isLogout: false })
+  await new Promise((resolve) => setTimeout(resolve, 90))
+  assert.ok(scheduled.length >= 2, `harus ada percobaan berikutnya, dapat ${scheduled.length}`)
+  assert.equal(scheduled[1].reason, 'connect_timeout')
+  controller.stop()
 })

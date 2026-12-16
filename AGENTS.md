@@ -7,7 +7,7 @@ Panduan kerja untuk agent di repo **gh-wa-notifier**: notifier aktivitas GitHub 
 - Aplikasi open-source yang dijalankan operator di VPS/server masing-masing.
 - Satu instance untuk satu operator: credentials GitHub dan sesi WhatsApp milik operator sendiri.
 - Runtime utama adalah **daemon persistent** (`npm start`), bukan GitHub Actions.
-- GitHub Actions hanya CI, testing, release, atau runtime opsional.
+- GitHub Actions hanya CI (test/lint). Tidak ada workflow runtime.
 - Multi-tenant SaaS **bukan** tujuan project ini.
 
 ## 2. Prinsip Umum
@@ -38,7 +38,6 @@ Entry point tipis; core di `lib/`:
 scripts/start.mjs     # daemon: session + poller + daemon orchestrator
 scripts/pair.mjs      # pairing manual (lalu keluar)
 scripts/notify.mjs    # satu siklus (one-shot)
-scripts/state-crypt.mjs
 lib/config.mjs        # validasi env, tanpa default maintainer
 lib/lock.mjs          # lock per state dir (single writer)
 lib/session.mjs       # lifecycle WhatsApp: connect, reconnect, send, checkpoint
@@ -90,7 +89,7 @@ Aturan pembagian:
 - Tidak ada token, nomor, JID mentah, QR, atau isi state di log/commit.
 - `.env` dan `.state/` tidak pernah di-commit (`.gitignore`).
 - State berisi kunci device: permission `0700`/`0600`.
-- Cache/artifact hanya boleh berisi ciphertext (`scripts/state-crypt.mjs`).
+- Jangan menyimpan state ke cache/artifact/release asset; state hanya di server operator.
 - Jangan menambah default yang mengarah ke maintainer; operator wajib mengisi konfigurasi.
 - Retry hanya untuk error transien yang terbukti (429/5xx, timeout), berbatas.
 - Error keluar dengan struktur jelas: `{ code, status, url, body }`.
@@ -100,7 +99,7 @@ Aturan pembagian:
 - Fungsi murni wajib punya unit test.
 - Mock/DI untuk jaringan; jangan kirim WhatsApp sungguhan di test otomatis.
 - E2E WhatsApp memakai `@zapo-js/fake-server`, bukan akun asli.
-- Test lifecycle daemon, poller (anti-overlap), session (reconnect/fatal), lock, config, cycle (at-least-once), state-crypt.
+- Test lifecycle daemon, poller (anti-overlap), session (reconnect/fatal), lock, config, cycle (at-least-once).
 - Jalankan `npm run check`, `npm test`, `npm run lint:md` sebelum menyatakan selesai.
 
 ## 9. Delivery Semantics
@@ -114,8 +113,6 @@ Aturan pembagian:
 
 - Format state (SQLite + `seen.json`) dan `sessionId` dipertahankan.
 - `GH_PAT`, `GH_USER`, `WA_TARGET_JID`, `WA_STATE_DIR`, `WA_LOG_LEVEL` tetap nama env yang sama; hanya default personal yang dihapus.
-- Seed release GPG tetap didukung.
-- Cache lama prefix `wa-state-` (plaintext) tidak didekripsi; hapus manual bila ada.
 
 ## 11. Format Pesan
 

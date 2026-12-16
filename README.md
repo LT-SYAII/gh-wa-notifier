@@ -30,8 +30,7 @@ untuk beroperasi.
 - Deduplikasi persisten (`seen.json`) + ETag agar polling hemat kuota.
 - Pesan ringkas: maksimal 5 baris, push ke repo+branch sama digabung.
 - Satu penulis per state directory (lock), SQLite WAL dengan checkpoint aman.
-- Mode satu siklus (`npm run notify`) untuk cron, debugging, atau Actions
-  opsional.
+- Mode satu siklus (`npm run notify`) untuk cron, debugging, atau systemd timer.
 - Tidak ada identitas maintainer sebagai default: semua konfigurasi diisi
   operator.
 
@@ -335,26 +334,16 @@ Model ancaman singkat:
 | Isi pesan | Info repo private | Channel dikontrol pemilik |
 
 - Tidak ada token/state di source atau commit.
-- `.gitignore`: `.state/`, `.state-cache/`, `*.sqlite*`, `*.gpg`, `*.bin`, `.env`.
+- `.gitignore`: `.state/`, `*.sqlite*`, `*.gpg`, `*.bin`, `.env` (contoh
+  `.env.example` tetap di-commit).
 - Kredensial WhatsApp adalah kunci device: siapa pun yang memegangnya bisa
   menyamar. Jangan pernah membagikannya.
 
-## GitHub Actions (opsional)
+## GitHub Actions
 
-Workflow runtime lama tetap ada (`.github/workflows/notify.yml`) tetapi **bukan
-cara utama** menjalankan aplikasi. Bila tetap dipakai, operator perlu:
-
-- secrets `GH_PAT`, `WA_STATE_PASSPHRASE`;
-- variables `GH_USER`, `WA_TARGET_JID`;
-- seed state terenkripsi (release asset) atau cache terenkripsi.
-
-Cache Actions hanya berisi ciphertext: `.state` diarsipkan lalu dienkripsi
-AES-256-GCM (`scripts/state-crypt.mjs`) sebelum disimpan, dan didekripsi +
-divalidasi saat restore. Kegagalan dekripsi menghentikan workflow, tidak
-menimpa state dengan direktori kosong. Seed release tetap dienkripsi GPG.
-
-CI (`.github/workflows/ci.yml`) menjalankan `npm run check`, `npm test`, dan
-`npm run lint:md` pada push/PR.
+Hanya CI (`.github/workflows/ci.yml`) yang berjalan di GitHub Actions:
+`npm run check`, `npm test`, dan `npm run lint:md` pada push/PR. Tidak ada
+workflow runtime - operasional aplikasi sepenuhnya di VPS operator.
 
 ## Batasan dan risiko
 
@@ -379,31 +368,31 @@ CI (`.github/workflows/ci.yml`) menjalankan `npm run check`, `npm test`, dan
 | `Device di-logout/unlink` | device dihapus dari HP | pairing ulang (`npm run pair`) |
 | `403 rate_limited_or_forbidden` | rate limit token | tunggu reset, cek scope token |
 | Event tidak muncul | lag Events API | tunggu; cek `--dry-run` |
-| `401` saat seed | `WA_STATE_PASSPHRASE` salah | cocokkan passphrase |
 | Crash saat pairing | terminal ditutup sebelum reconnect | ulangi; tunggu sampai "Sesi aktif" |
 
 ## Development
 
 ```bash
-npm test        # node --test (118 test)
+npm test        # node --test (115 test)
 npm run check   # syntax semua modul
 npm run lint:md
 ```
 
 Test mencakup config, lock, session, reconnect, poller, daemon, cycle,
-state-crypt, pairing (E2E fake server), format, dan dedupe. Tidak ada test yang
+pairing (E2E fake server), format, dan dedupe. Tidak ada test yang
 mengirim pesan WhatsApp sungguhan atau memakai akun asli.
 
 Struktur:
 
 ```text
 .
-├── .github/workflows/   # ci.yml + notify.yml (opsional)
+├── .github/workflows/   # ci.yml (test/lint)
 ├── deploy/              # unit systemd
 ├── scripts/             # entry point tipis
 ├── lib/                 # core modular
 ├── test/
 ├── .env.example
+├── LICENSE
 └── package.json
 ```
 
@@ -411,15 +400,14 @@ Struktur:
 
 | Bagian | Status |
 | --- | --- |
-| Unit/integration test (118) | lolos lokal |
+| Unit/integration test (115) | lolos lokal |
 | Dry-run live Events API | teruji |
 | Pairing nyata ke WhatsApp | butuh HP operator |
 | Kirim ke channel sungguhan | butuh sesi valid + admin channel |
 | Unit systemd | disediakan, belum dieksekusi di environment ini |
-| Workflow Actions | disediakan, belum dijalankan |
+| CI Actions | disediakan, belum dijalankan di remote |
 
 ## Lisensi
 
-Belum ada LICENSE di repo ini. Tanpa lisensi, orang lain tidak secara legal
-boleh memakai/memodifikasi kode walau repo public - tambahkan lisensi sebelum
-mendistribusikan (keputusan pemilik project).
+MIT - lihat [LICENSE](LICENSE). Kode bebas dipakai, diubah, dan didistribusikan
+dengan tetap menyertakan notice hak cipta.

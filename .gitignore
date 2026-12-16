@@ -7,5 +7,7 @@ node_modules/
 *.bin
 .env
 .env.*
+# File contoh tetap di-commit walau cocok dengan pola .env.*
+!.env.example
 coverage/
 *.log
