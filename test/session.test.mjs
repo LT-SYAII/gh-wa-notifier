@@ -174,3 +174,26 @@ test('connect fatal dari error close dibungkus SessionFatalError', async () => {
   const { session } = setup({ client })
   await assert.rejects(session.connect(), SessionFatalError)
 })
+
+test('percobaan reconnect ter-reset setiap kali open berhasil', async () => {
+  const client = new FakeClient()
+  const { session } = setup({
+    client,
+    reconnectOptions: { baseMs: 1, maxMs: 2, maxAttempts: 2 }
+  })
+  await session.connect()
+  const fatalEvents = []
+  session.on((event, payload) => {
+    if (event === 'fatal') fatalEvents.push(payload)
+  })
+
+  // Dengan maxAttempts=2: tanpa reset, siklus putus ke-3 langsung fatal.
+  for (let i = 0; i < 3; i += 1) {
+    const before = client.connectCalls
+    client.emit('connection', { status: 'close', reason: 'connection_lost', isLogout: false })
+    await tick(15)
+    assert.ok(client.connectCalls > before, `siklus ${i + 1} harus reconnect`)
+    assert.equal(session.state, 'open')
+  }
+  assert.equal(fatalEvents.length, 0)
+})

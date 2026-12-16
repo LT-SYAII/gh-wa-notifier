@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Kirim aktivitas GitHub ke channel WhatsApp lewat GitHub Actions",
+  "description": "Notifier aktivitas GitHub ke WhatsApp, self-hosted sebagai daemon di VPS",
   "engines": {
     "node": ">=22.13.0"
   },

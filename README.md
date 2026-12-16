@@ -385,7 +385,7 @@ CI (`.github/workflows/ci.yml`) menjalankan `npm run check`, `npm test`, dan
 ## Development
 
 ```bash
-npm test        # node --test (97 test)
+npm test        # node --test (104 test)
 npm run check   # syntax semua modul
 npm run lint:md
 ```
@@ -411,7 +411,7 @@ Struktur:
 
 | Bagian | Status |
 | --- | --- |
-| Unit/integration test (97) | lolos lokal |
+| Unit/integration test (104) | lolos lokal |
 | Dry-run live Events API | teruji |
 | Pairing nyata ke WhatsApp | butuh HP operator |
 | Kirim ke channel sungguhan | butuh sesi valid + admin channel |

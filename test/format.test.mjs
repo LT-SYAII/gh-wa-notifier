@@ -150,8 +150,7 @@ test('setiap baris menyertakan link event dan memakai bold WhatsApp', () => {
   assert.match(lines[1], /Fix ∗bug∗/)
 })
 
-test('pesan tidak mengandung emoji sama sekali', () => {
-  const events = normalizeEvents([
+test('pesan tidak mengandung emoji sama sekali', () => {  const events = normalizeEvents([
     pushEvent,
     { id: '2', type: 'CreateEvent', repo: { name: 'a/b' }, payload: { ref_type: 'branch', ref: 'x' } },
     { id: '3', type: 'ReleaseEvent', repo: { name: 'a/b' }, payload: { action: 'published', release: { tag_name: 'v1' } } },
@@ -188,4 +187,10 @@ test('collapseEvents tidak menggabungkan event berbeda jenis/repo', () => {
     payload: { action: 'opened', pull_request: { number: 1, title: 't' } }
   })
   assert.equal(collapseEvents([push, other, pr]).length, 3)
+})
+
+test('default user tidak memakai identitas maintainer', () => {
+  const header = formatMessage(normalizeEvents([pushEvent])).split('\n')[0]
+  assert.match(header, /^\*operator\*/)
+  assert.doesNotMatch(header, /LT-SYAII/)
 })

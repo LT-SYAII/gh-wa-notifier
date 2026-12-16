@@ -126,7 +126,26 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   })
 }
 
-main().catch((error) => {
+/** Bersihkan resource apa pun yang sudah dibuka saat startup gagal. */
+async function cleanupResources() {
+  try {
+    if (session) {
+      // session.close: disconnect + checkpoint/close store (idempoten)
+      await session.close()
+    } else {
+      try {
+        await client?.disconnect()
+      } catch {}
+      try {
+        await store?.destroy()
+      } catch {}
+    }
+  } finally {
+    lock?.release()
+  }
+}
+
+main().catch(async (error) => {
   if (error instanceof ConfigError) {
     console.error(error.message)
     process.exitCode = 78
@@ -143,5 +162,5 @@ main().catch((error) => {
     console.error('gagal:', error?.stack ?? error)
     process.exitCode = 1
   }
-  lock?.release()
+  await cleanupResources()
 })

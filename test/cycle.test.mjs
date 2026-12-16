@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createNotificationCycle } from '../lib/cycle.mjs'
@@ -223,4 +223,89 @@ test('seen-store: file rusak dianggap kosong, round-trip benar', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('fetch GitHub gagal: siklus melempar dan seen tidak berubah', async () => {
+  const dir = tempDir()
+  const seenStore = createSeenStore(join(dir, 'seen.json'))
+  seenStore.write({ ids: ['1'], etag: 'W/"old"' })
+  const cycle = createNotificationCycle({
+    config: { ghUser: 'op', ghPat: 't', targetJid: '1@newsletter', bootstrapSend: false, dryRun: false },
+    seenStore,
+    send: async () => {},
+    fetchEvents: async () => {
+      const error = new Error('GitHub API 503')
+      error.status = 503
+      throw error
+    }
+  })
+  try {
+    await assert.rejects(cycle.runOnce(), /503/)
+    assert.deepEqual(seenStore.read(), { ids: ['1'], etag: 'W/"old"', exists: true })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('recovery setelah restart: instance baru mengirim event yang gagal sebelumnya', async () => {
+  const dir = tempDir()
+  const seenPath = join(dir, 'seen.json')
+  const seenStore = createSeenStore(seenPath)
+  seenStore.write({ ids: ['1'], etag: 'W/"old"' })
+  const config = { ghUser: 'op', ghPat: 't', targetJid: '1@newsletter', bootstrapSend: false, dryRun: false }
+  const fetchEvents = async () => ({
+    notModified: false,
+    events: [pushEvent('2')],
+    etag: 'W/"new"',
+    status: 200
+  })
+
+  // Proses pertama: kirim gagal, state tidak maju.
+  const first = createNotificationCycle({
+    config,
+    seenStore: createSeenStore(seenPath),
+    send: async () => {
+      throw new Error('WA down')
+    },
+    fetchEvents
+  })
+  await assert.rejects(first.runOnce(), /WA down/)
+
+  // "Restart": instance baru membaca state lama dan mengirim event yang sama.
+  const sent = []
+  const second = createNotificationCycle({
+    config,
+    seenStore: createSeenStore(seenPath),
+    send: async (text) => sent.push(text),
+    fetchEvents
+  })
+  const result = await second.runOnce()
+  assert.equal(result.status, 'sent')
+  assert.equal(sent.length, 1)
+  assert.deepEqual(createSeenStore(seenPath).read().ids.sort(), ['1', '2'])
+})
+
+test('kompatibel dengan seen.json format lama', async () => {
+  const dir = tempDir()
+  const seenPath = join(dir, 'seen.json')
+  // Format yang ditulis versi lama: ids + etag.
+  writeFileSync(seenPath, JSON.stringify({ ids: ['10', '11'], etag: 'W/"legacy"' }))
+  const seenStore = createSeenStore(seenPath)
+  const state = seenStore.read()
+  assert.deepEqual(state.ids, ['10', '11'])
+  assert.equal(state.etag, 'W/"legacy"')
+  assert.equal(state.exists, true)
+
+  const cycle = createNotificationCycle({
+    config: { ghUser: 'op', ghPat: 't', targetJid: '1@newsletter', bootstrapSend: false, dryRun: true },
+    seenStore,
+    send: async () => {},
+    fetchEvents: async ({ etag }) => {
+      assert.equal(etag, 'W/"legacy"', 'ETag lama harus dikirim')
+      return { notModified: false, events: [pushEvent('10')], etag: 'W/"baru"', status: 200 }
+    }
+  })
+  const result = await cycle.runOnce()
+  assert.equal(result.status, 'empty', 'id lama tidak boleh dikirim ulang')
+  rmSync(dir, { recursive: true, force: true })
 })

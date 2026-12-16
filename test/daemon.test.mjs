@@ -69,6 +69,32 @@ test('connect gagal: start reject dan polling tidak pernah mulai', async () => {
   assert.equal(cycles, 0)
 })
 
+test('start gagal bisa diulang setelah kondisi diperbaiki (rollback)', async () => {
+  let fail = true
+  const session = {
+    connectCalls: 0,
+    closeCalls: 0,
+    async connect() {
+      this.connectCalls += 1
+      if (fail) throw new Error('pairing diperlukan')
+    },
+    async close() {
+      this.closeCalls += 1
+    }
+  }
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: { runOnce: async () => {} }
+  })
+  await assert.rejects(daemon.start())
+  fail = false
+  await daemon.start()
+  assert.equal(session.connectCalls, 2)
+  assert.equal(daemon.running, true)
+  await daemon.stop()
+})
+
 test('error siklus diisolasi dan polling lanjut', async () => {
   const session = fakeSession()
   const errors = []
