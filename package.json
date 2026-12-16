@@ -11,7 +11,6 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env scripts/start.mjs",
     "start:once": "node --env-file-if-exists=.env scripts/start.mjs --once",
-    "pair": "node --env-file-if-exists=.env scripts/pair.mjs",
     "notify": "node --env-file-if-exists=.env scripts/notify.mjs",
     "test": "node --test test/",
     "lint:md": "markdownlint-cli2",

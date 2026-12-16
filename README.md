@@ -56,7 +56,6 @@ flowchart LR
 | Modul | Tanggung jawab |
 | --- | --- |
 | `scripts/start.mjs` | Entry daemon: config, lock, pairing, session, poller, shutdown |
-| `scripts/pair.mjs` | Pairing manual lalu keluar |
 | `scripts/notify.mjs` | Satu siklus notifikasi |
 | `lib/session.mjs` | Lifecycle WhatsApp: connect, reconnect, send, checkpoint |
 | `lib/poller.mjs` | Penjadwal interval, anti-overlap |
@@ -117,13 +116,6 @@ npm start
   harus menyelesaikan reconnect pasca-pairing (`isNewLogin`) sebelum socket
   boleh ditutup.
 
-Pairing manual (tanpa menjalankan daemon) tetap tersedia:
-
-```bash
-npm run pair
-PAIR_PHONE=628123456789 npm run pair
-```
-
 State tersimpan di `.state/state.sqlite` (gitignored, permission ketat).
 
 ## Menjalankan
@@ -171,7 +163,7 @@ Dry-run tidak membuka koneksi WhatsApp dan tidak menulis state.
 | `PAIR_PHONE` | tidak | - | Nomor untuk pairing code (lewati prompt) |
 | `DRY_RUN` | tidak | - | `1` = cetak pesan tanpa kirim/update state |
 
-`.env` dibaca otomatis oleh `npm start`/`npm run pair`/`npm run notify`
+`.env` dibaca otomatis oleh `npm start`/`npm run notify`
 (`node --env-file-if-exists=.env`). Environment eksplisit selalu menang.
 
 Validasi dilakukan sebelum aplikasi mulai: field wajib kosong, JID tidak valid,
@@ -193,7 +185,7 @@ cd /opt/gh-wa-notifier
 sudo -u gh-wa-notifier npm install
 sudo -u gh-wa-notifier cp .env.example .env
 sudo -u gh-wa-notifier nano .env        # isi GH_PAT, GH_USER, WA_TARGET_JID
-sudo -u gh-wa-notifier npm run pair     # pairing sekali (interaktif)
+sudo -u gh-wa-notifier npm start        # pairing sekali (interaktif), lalu Ctrl+C
 
 sudo cp deploy/gh-wa-notifier.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -373,8 +365,8 @@ workflow runtime - operasional aplikasi sepenuhnya di server operator.
 | --- | --- | --- |
 | `konfigurasi tidak valid` | `.env` belum lengkap | isi `GH_PAT`, `GH_USER`, `WA_TARGET_JID` |
 | `state sedang dipakai proses lain` | daemon lain masih hidup | hentikan proses itu; cek `.state/notifier.lock.sqlite` |
-| `belum ada sesi WhatsApp` | belum pairing | `npm run pair` |
-| `Device di-logout/unlink` | device dihapus dari HP | pairing ulang (`npm run pair`) |
+| `belum ada sesi WhatsApp` | belum pairing | `npm start` (pairing otomatis) |
+| `Device di-logout/unlink` | device dihapus dari HP | `npm start` untuk pairing ulang |
 | `403 rate_limited_or_forbidden` | rate limit token | tunggu reset, cek scope token |
 | Event tidak muncul | lag Events API | tunggu; cek `--dry-run` |
 | Crash saat pairing | terminal ditutup sebelum reconnect | ulangi; tunggu sampai "Sesi aktif" |
@@ -382,7 +374,7 @@ workflow runtime - operasional aplikasi sepenuhnya di server operator.
 ## Development
 
 ```bash
-npm test        # node --test (115 test)
+npm test        # node --test (117 test)
 npm run check   # syntax semua modul
 npm run lint:md
 ```
@@ -409,7 +401,7 @@ Struktur:
 
 | Bagian | Status |
 | --- | --- |
-| Unit/integration test (115) | lolos lokal |
+| Unit/integration test (117) | lolos lokal |
 | Dry-run live Events API | teruji |
 | Pairing nyata ke WhatsApp | butuh HP operator |
 | Kirim ke channel sungguhan | butuh sesi valid + admin channel |

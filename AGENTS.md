@@ -36,7 +36,6 @@ Entry point tipis; core di `lib/`:
 
 ```
 scripts/start.mjs     # daemon: session + poller + daemon orchestrator
-scripts/pair.mjs      # pairing manual (lalu keluar)
 scripts/notify.mjs    # satu siklus (one-shot)
 lib/config.mjs        # validasi env, tanpa default maintainer
 lib/lock.mjs          # lock per state dir (single writer)
@@ -45,7 +44,7 @@ lib/poller.mjs        # penjadwal interval, anti-overlap
 lib/cycle.mjs         # fetch -> filter -> dedupe -> format -> kirim -> persist
 lib/daemon.mjs        # orkestrasi start/stop
 lib/wa-client.mjs     # store SQLite + WaClient
-lib/pairing-flow.mjs  # alur pairing (dipakai pair.mjs dan daemon)
+lib/pairing-flow.mjs  # alur pairing inline saat startup
 lib/pairing.mjs       # wait auth_paired / reconnect pasca-pairing
 lib/connection.mjs    # waiter event connection + reason fatal + backoff
 lib/reconnect.mjs     # controller reconnect keep-alive
@@ -65,7 +64,6 @@ Aturan pembagian:
 ## 5. Lifecycle
 
 - `npm start`: load config → validasi → lock → store → pairing bila perlu → connect → polling berkala → shutdown rapi.
-- `npm run pair`: pairing manual; keluar setelah reconnect pasca-pairing verifikasi.
 - `npm run notify`: satu siklus lalu keluar.
 - `npm start -- --once`: satu siklus daemon (cron/systemd timer).
 - Shutdown: hentikan poller → tunggu siklus aktif → disconnect → `store.destroy()` (checkpoint WAL) → lepas lock.
