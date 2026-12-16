@@ -103,3 +103,13 @@ test('client_disconnected tidak memicu reconnect', () => {
   controller.handleConnection({ status: 'close', reason: 'client_disconnected', isLogout: false })
   assert.equal(scheduled.length, 0)
 })
+
+test('delay reconnect memakai jitter 50-100%', () => {
+  const low = setup({ baseMs: 1000, maxMs: 1000, random: () => 0 })
+  low.controller.handleConnection({ status: 'close', reason: 'connection_lost', isLogout: false })
+  assert.equal(low.scheduled[0].delayMs, 500, '1000ms * 50%')
+
+  const high = setup({ baseMs: 1000, maxMs: 1000, random: () => 1 })
+  high.controller.handleConnection({ status: 'close', reason: 'connection_lost', isLogout: false })
+  assert.equal(high.scheduled[0].delayMs, 1000, '1000ms * 100%')
+})

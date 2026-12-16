@@ -1,0 +1,29 @@
+[Unit]
+Description=gh-wa-notifier (GitHub activity ke WhatsApp)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gh-wa-notifier
+Group=gh-wa-notifier
+WorkingDirectory=/opt/gh-wa-notifier
+EnvironmentFile=/opt/gh-wa-notifier/.env
+ExecStart=/usr/bin/node scripts/start.mjs
+Restart=on-failure
+RestartSec=5
+# Jangan loop saat konfigurasi salah (78) atau pairing diperlukan (2).
+RestartPreventExitStatus=78 2
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+# State berisi kredensial WhatsApp: ketatkan permission dan isolasi.
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/gh-wa-notifier/.state
+
+[Install]
+WantedBy=multi-user.target

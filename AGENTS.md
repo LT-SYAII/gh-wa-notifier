@@ -1,245 +1,131 @@
 # AGENTS.md
 
-Notifier aktivitas GitHub → WhatsApp yang dijalankan oleh GitHub Actions.
-Library WhatsApp: **zapo.to / `zapo-js`** (implementasi protokol WhatsApp Web untuk Node.js).
+Panduan kerja untuk agent di repo **gh-wa-notifier**: notifier aktivitas GitHub → channel WhatsApp yang **self-hosted**.
 
-## 1. Tujuan
-- Mengirim ringkasan aktivitas akun GitHub `LT-SYAII` (push commit, branch/tag
-  baru, PR, release) ke WhatsApp.
-- Lintas semua repo yang dikerjakan user: cukup satu repo "notifier", tanpa
-  memasang workflow di tiap repo.
-- Target default: channel WhatsApp `120363428696297330@newsletter`
-  (JID channel di `WA_TARGET_JID`). Bisa diganti ke chat pribadi jika perlu.
+## 1. Tujuan Produk
 
-### Target Channel
-- JID berakhiran `@newsletter` adalah **channel**, bukan chat biasa.
-- Akun yang sudah pairing (companion device) harus punya izin
-  mengirim/administrasi di channel tersebut; kalau tidak, `send` akan gagal
-  dan run harus exit non-zero dengan pesan jelas.
-- Kirim memakai `client.newsletter.send(jid, content)`; hasilnya
-  `{ id }` yang dipakai untuk log/revoke, bukan `client.message.send`.
-- Jangan `follow`/`mute`/`edit`/`revoke` channel otomatis; hanya satu arah kirim.
+- Aplikasi open-source yang dijalankan operator di VPS/server masing-masing.
+- Satu instance untuk satu operator: credentials GitHub dan sesi WhatsApp milik operator sendiri.
+- Runtime utama adalah **daemon persistent** (`npm start`), bukan GitHub Actions.
+- GitHub Actions hanya CI, testing, release, atau runtime opsional.
+- Multi-tenant SaaS **bukan** tujuan project ini.
 
-## 2. Sifat Sistem (jujur dari awal)
-- **Bukan real-time sempurna**: polling tiap 5 menit (cron minimum GitHub
-  Actions, dan bisa telat saat antrean penuh). Relay webhook bisa ditambahkan
-  nanti untuk delay ~detik.
-- **Satu arah**: bot hanya mengirim; tidak membalas perintah.
-- **Best-effort delivery**: dedupe berbasis state; pada kegagalan bisa terjadi
-  kiriman ganda (at-least-once), tetapi tidak boleh melewatkan event.
+## 2. Prinsip Umum
 
-## 3. Stack & Library
+- **Bukti dulu, klaim belakangan**: jangan menyatakan fitur "jalan" sebelum ada verifikasi.
+- Bedakan jelas: "terlihat benar", "lolos syntax/smoke test", dan "terverifikasi live".
+- Perubahan kecil dan terverifikasi lebih baik daripada big-bang.
+- Jangan mempertahankan keputusan lama hanya karena sudah terlanjur diimplementasikan.
+- Jangan menyalin kode sumber tertutup atau contoh berlisensi.
+
+## 3. Stack
+
 | Library | Peran | Catatan |
 |---|---|---|
 | `zapo-js` | Klien WhatsApp Web (companion device) | Bukan API resmi WhatsApp |
-| `@zapo-js/store-sqlite` + `better-sqlite3` | Persistensi kredensial & Signal state | Single-writer |
-| `pino` (via `createPinoLogger`) | Logging terstruktur | `pretty: false` di CI |
-| `qrcode-terminal` | Render QR untuk `pair.mjs` lokal | Tidak dipakai di Actions |
+| `@zapo-js/store-sqlite` | Persistensi kredensial & Signal state | `driver: 'auto'` → `better-sqlite3` atau `node:sqlite` |
+| `pino` | Logging library | `pretty: false` di server/CI |
+| `qrcode-terminal` | Render QR pairing | Terminal lokal saja |
 | `@zapo-js/fake-server` | E2E test tanpa WhatsApp asli | Dev dependency |
-| `node:test`, `node:assert`, `fetch` | Test & HTTP | Bawaan Node 22.13+ |
 
-Tidak ada axios, tidak ada framework. Runtime Node 22.13+ ESM (`.mjs`);
-`@zapo-js/store-sqlite` memakai `node:sqlite` (butuh Node 22.13+) lewat
-`driver: 'auto'`, atau pasang `better-sqlite3` untuk runtime lebih lama.
+Runtime: **Node 22.13+** ESM (`.mjs`). Tidak ada axios, tidak ada framework web.
 
-## 4. Cara Kerja zapo-js (yang wajib dipahami agent)
-- zapo meniru WhatsApp Web sebagai **companion device**; pairing sekali
-  lewat `auth_qr` (scan) atau `requestPairingCode(nomor)` setelah event
-  `auth_pairing_required` / QR pertama. Setelah `auth_paired`, kredensial
-  tersimpan di store dan `connect()` berikutnya tidak perlu scan.
-- `auth_paired` **bukan akhir pairing**: server mengirim `stream:error` 515,
-  client reconnect dan login sebagai registered device, lalu memancarkan
-  `connection` open dengan `isNewLogin: true`. Jangan tutup socket sebelum
-  event itu (`lib/pairing.mjs`).
-- `sessionId` adalah **kunci durable** sesi. Mengubahnya = orphan kredensial.
-  Gunakan satu konstanta, mis. `lt-notifier`.
-- `disconnect()` = tutup socket, kredensial tetap (dipakai untuk shutdown).
-  `logout()` = unlink device di server dan hapus state (JANGAN dipakai di bot).
-- Tidak ada auto-reconnect; kita yang menangani event `connection`
-  (`status: 'open' | 'close'`, `close.isLogout`). `isLogout: true` berarti
-  sesi di-logout → alarm, bukan retry.
-- Store SQLite hanya aman satu penulis → satu run Actions pada satu waktu.
-- `disconnect()` mem-flush write-behind store; jangan `process.exit()`
-  sebelum selesai.
-- Untuk use case ini set `history: { enabled: false }` (tidak butuh sinkron
-  mailbox) dan biarkan `markOnlineOnConnect` default (`false`).
+## 4. Arsitektur
 
-## 5. Sumber Data: GitHub Events API
-- Endpoint: `GET https://api.github.com/users/LT-SYAII/events?per_page=100`.
-- Header wajib: `Accept: application/vnd.github+json`,
-  `X-GitHub-Api-Version: 2022-11-28`, `User-Agent`, `Authorization: Bearer $GH_PAT`.
-- Dengan token milik user yang sama, event dari repo private ikut terlihat.
-- Batas feed: ± 90 hari / maksimal 300 event terakhir → cukup untuk polling 5 menit.
-- Rate limit authenticated 5000/jam; simpan `ETag` dan kirim `If-None-Match`
-  agar respons 304 tidak memakan kuota.
-- Event yang diambil (filter di `lib/format.mjs`):
-  - `PushEvent` → `payload.ref`, `payload.head`, `payload.before`,
-    `payload.commits[]` bila ada. Feed nyata sering tidak mengirim `after`
-    maupun daftar commit, jadi fallback ke short SHA `head` dan URL banding
-    `before...head` per repo.
-  - `CreateEvent` → `payload.ref_type` = `branch` / `tag`.
-  - `PullRequestEvent` → `opened`, `closed` + `payload.pull_request.merged`.
-  - `ReleaseEvent` → `published`.
-  - Abaikan `WatchEvent`, `ForkEvent`, `IssueCommentEvent` (kecuali diminta).
-
-## 6. Arsitektur
-Satu repo notifier (public) berisi workflow + script.
+Entry point tipis; core di `lib/`:
 
 ```
-.github/workflows/notify.yml   # schedule */5m + workflow_dispatch
-package.json                  # type: module, scripts
-scripts/pair.mjs              # pairing QR/kode + keep-alive (--once untuk keluar)
-scripts/notify.mjs            # orkestrasi: fetch -> filter -> connect -> send
-scripts/state-crypt.mjs       # seal/open seluruh .state (AES-256-GCM)
-lib/github.mjs                # fetch events + filter jenis event
-lib/format.mjs                # pure: event -> teks pesan WA
-lib/dedupe.mjs                # pure: merge seen-id berbatas ukuran
-lib/pairing.mjs               # pure-ish: tunggu paired + reconnect pasca-pairing
-lib/connection.mjs            # pure-ish: waiter event connection (bisa cancel)
-lib/reconnect.mjs             # pure-ish: backoff keep-alive ala botwa
-lib/wa-client.mjs             # WaClient + store sqlite + kirim + disconnect
-test/format.test.mjs
-test/dedupe.test.mjs
-test/pairing.test.mjs
-test/connection.test.mjs
-test/reconnect.test.mjs
-test/wa-client.test.mjs
-test/e2e-pairing.test.mjs
-test/state-crypt.test.mjs
-.state/                       # runtime, TIDAK pernah di-commit (gitignore)
+scripts/start.mjs     # daemon: session + poller + daemon orchestrator
+scripts/pair.mjs      # pairing manual (lalu keluar)
+scripts/notify.mjs    # satu siklus (one-shot)
+scripts/state-crypt.mjs
+lib/config.mjs        # validasi env, tanpa default maintainer
+lib/lock.mjs          # lock per state dir (single writer)
+lib/session.mjs       # lifecycle WhatsApp: connect, reconnect, send, checkpoint
+lib/poller.mjs        # penjadwal interval, anti-overlap
+lib/cycle.mjs         # fetch -> filter -> dedupe -> format -> kirim -> persist
+lib/daemon.mjs        # orkestrasi start/stop
+lib/wa-client.mjs     # store SQLite + WaClient
+lib/pairing-flow.mjs  # alur pairing (dipakai pair.mjs dan daemon)
+lib/pairing.mjs       # wait auth_paired / reconnect pasca-pairing
+lib/connection.mjs    # waiter event connection + reason fatal + backoff
+lib/reconnect.mjs     # controller reconnect keep-alive
+lib/github.mjs        # Events API + ETag + error terstruktur
+lib/format.mjs        # pure: event -> teks pesan WA
+lib/dedupe.mjs        # pure: state seen-id
+lib/seen-store.mjs    # persistensi seen.json
+lib/mask.mjs          # masking JID untuk log
 ```
 
-## 7. Alur Satu Run (`scripts/notify.mjs`)
-1. Restore cache **terenkripsi** (`.state-cache`, `restore-keys: wa-state-v2-`),
-   dekripsi + validasi ke `.state/` dengan `scripts/state-crypt.mjs`.
-   Gagal dekripsi = berhenti (jangan lanjut dengan state kosong).
-   Jika cache kosong → unduh seed terenkripsi dari release asset dan dekripsi
-   dengan `WA_STATE_PASSPHRASE`; jika itu juga gagal → keluar dengan pesan jelas
-   "perlu pairing ulang".
-2. Fetch events (`lib/github.mjs`), simpan ETag baru.
-3. Filter event menarik, buang id yang sudah ada di `seen.json`
-   (`lib/dedupe.mjs`).
-4. Tidak ada event baru → selesai tanpa connect ke WhatsApp (hemat waktu & risiko).
-5. `client.connect()` (timeout socket internal library), lalu tunggu event
-   `connection` open dengan batas ± 60 detik; retry berbackoff maks 3x selama
-   `isLogout` false.
-6. Tunggu `connection` status `open`; target JID = `WA_TARGET_JID`
-   (default `120363428696297330@newsletter`).
-7. Kirim satu pesan ringkas lewat `client.newsletter.send(jid, teks)` untuk
-   JID `@newsletter` (atau `client.message.send` untuk chat pribadi), catat
-   `{ id }` hasil kirim untuk log.
-8. Update `seen.json` **hanya setelah kirim sukses**, lalu
-   `client.disconnect()` + `store.destroy()` di `finally` (flush + checkpoint).
-9. Enkripsi seluruh `.state` ke `.state-cache/state.bin` lalu simpan cache
-   dengan key unik `wa-state-v2-${{ github.run_id }}-${{ github.run_attempt }}`
-   (cache immutable, jadi key harus baru tiap run). Cache tidak boleh berisi
-   plaintext.
-10. Exit code non-zero bila fetch/kirim gagal supaya run terlihat merah.
+Aturan pembagian:
+- `session.mjs` tidak boleh tahu GitHub/format.
+- `cycle.mjs` tidak boleh membuka socket sendiri; kirim lewat `send` yang di-inject.
+- `poller.mjs` tidak tahu WhatsApp maupun GitHub.
+- Entry point tidak boleh berisi logika bisnis.
 
-Workflow wajib:
-```yaml
-concurrency:
-  group: wa-notify
-  cancel-in-progress: false
-```
-Dua run paralel bisa merusak SQLite (single-writer rule).
+## 5. Lifecycle
 
-## 8. Persistensi Sesi WhatsApp (bagian paling rapuh)
-- **Pairing sekali, interaktif**, di mesin lokal/server ini:
-  `npm run pair` → scan QR (WhatsApp → Linked devices) atau pairing code
-  8 digit (nomor format internasional, tanpa `+`). Jangan pernah pairing dari Actions.
-- `pair.mjs` menulis `.state/state.sqlite` dengan `sessionId` yang sama seperti produksi.
-- Setelah pairing/batal, `pair.mjs` memanggil `client.disconnect()` lalu
-  `store.destroy()`: SQLite men-checkpoint WAL ke `state.sqlite` saat koneksi
-  terakhir ditutup. Tanpa itu, kredensial terbaru bisa hanya ada di
-  `state.sqlite-wal` dan seed (yang hanya mengenkripsi `state.sqlite`) kosong.
-- Bila sesi sudah terdaftar, `pair.mjs` melewati prompt nomor
-  (`loadOrCreateCredentials()` + `getState().registered`, pola botwa).
-- Setelah sesi aktif, `pair.mjs` tetap hidup seperti botwa dan reconnect
-  berbackoff (`lib/reconnect.mjs`, maks 8 percobaan, 2-30 detik) untuk close
-  non-fatal. `--once` membuatnya keluar setelah pairing/sesi aktif.
-  Ctrl+C memanggil `disconnect()` + `store.destroy()`.
-- Seed awal: `.state/state.sqlite` dienkripsi (gpg symmetric, passphrase
-  di secret `WA_STATE_PASSPHRASE`) dan disimpan sebagai release asset.
-  Karena repo ini public, passphrase harus kuat. Workflow mengunduhnya hanya
-  bila cache kosong.
-- Actions cache menyimpan state antar run, tetapi bisa hilang (eviction,
-  tidak diakses lama) → bot berhenti sampai re-pair. Dokumentasikan di README.
-- Cache Actions **hanya ciphertext**: `scripts/state-crypt.mjs seal` membuat tar
-  seluruh `.state` lalu enkripsi AES-256-GCM (scrypt dari
-  `WA_STATE_PASSPHRASE`). Restore memakai `open` yang memvalidasi magic, auth
-  tag, isi tar, dan keberadaan `state.sqlite` sebelum mengganti `.state`.
-  Jangan pernah menyimpan `.state` plaintext di cache/artifact.
-- Key cache memakai prefix `wa-state-v2-`. Cache plaintext lama (`wa-state-`)
-  tidak didekripsi; hapus manual bila ada.
-- `connection` close dengan `isLogout: true` → buka issue/notifikasi alarm,
-  jangan retry. Kredential sudah tidak valid.
-- Fallback bila sesi sering putus karena IP datacenter: jalankan sender di
-  server ini sebagai service systemd; Actions hanya polling lalu memicu sender.
+- `npm start`: load config → validasi → lock → store → pairing bila perlu → connect → polling berkala → shutdown rapi.
+- `npm run pair`: pairing manual; keluar setelah reconnect pasca-pairing verifikasi.
+- `npm run notify`: satu siklus lalu keluar.
+- `npm start -- --once`: satu siklus daemon (cron/systemd timer).
+- Shutdown: hentikan poller → tunggu siklus aktif → disconnect → `store.destroy()` (checkpoint WAL) → lepas lock.
+- Reconnect hanya untuk close transien; `isLogout`/reason fatal berhenti.
+- Hanya satu proses per state dir: `lib/lock.mjs`.
 
-## 9. Format Pesan
-- Maksimal 3–5 event per pesan; push ke repo+branch yang sama digabung.
-- Hanya bold WhatsApp (`*teks*`) + simbol (•, ↗, …). Tanpa emoji, italic,
-  strikethrough, atau monospace. Karakter `*` pada teks bebas dinetralkan.
-- Setiap baris menyertakan link event (compare commit, PR, release) setelah `↗`.
-- Contoh:
-  `*LT-SYAII* • *3 aktivitas baru*`
-  `1. *push* main di *sya/portofolio*: 2 commits "fix nav" ↗ https://github.com/...`
-  `2. *PR #12 merged* di *sya/api*: Tambah rate limit ↗ https://github.com/.../pull/12`
-  `3. *branch baru* feat/login di *sya/web* ↗ https://github.com/sya/web`
-- Tidak ada nomor telepon/JID mentah di pesan atau log (mask `62812…`).
+## 6. WhatsApp (zapo-js)
 
-## 10. Secrets & Variabel
-| Nama | Isi |
-|---|---|
-| `GH_PAT` | Token baca events user (classic PAT `read:user` cukup; minimal privilege) |
-| `WA_STATE_PASSPHRASE` | Passphrase dekripsi seed state |
-| `WA_TARGET_JID` | JID tujuan; default `120363428696297330@newsletter` (channel) |
+- Companion device; pairing lewat `auth_qr` atau `requestPairingCode`.
+- `auth_paired` **bukan** akhir: server mengirim 515, client reconnect dan login sebagai registered device (`connection` open `isNewLogin: true`). Jangan tutup socket sebelum itu.
+- `sessionId` adalah kunci durable (`lt-notifier` untuk project ini). Jangan diubah sembarangan.
+- `disconnect()` menutup socket dan mempertahankan kredensial.
+- `logout()` melepas device dari akun; **jangan** dipanggil kode aplikasi.
+- Tidak ada auto-reconnect bawaan; kita yang mengelola lewat `connection` event.
+- Store SQLite hanya aman satu penulis.
+- `disconnect()` mem-flush write-behind; `store.destroy()` menutup koneksi dan checkpoint WAL.
+- `history: { enabled: false }`, `markOnlineOnConnect` default `false`.
 
-Tidak ada token, nomor, atau state mentah di kode/commit. Workflow memakai
-`::add-mask::` untuk nilai sensitif bila dicetak.
+## 7. Keamanan
 
-## 11. Konvensi Kode & Test
-- Fungsi murni (`format`, `dedupe`) dipisah dari I/O dan **wajib** punya unit test.
-- ID event GitHub selalu diperlakukan sebagai **string** (hindari precision loss).
-- Retry/backoff hanya untuk error transien terbukti (429/5xx, timeout), berbatas.
-- Error keluarkan struktur jelas: `{ code, status, url, body }`.
-- Log tanpa PII; level `info` di CI. Log operasional memakai prefix scope
-  (`[github]`, `[dedupe]`, `[event]`, `[wa]`, `[state]`, …), JID selalu dimask,
-  dan tidak pernah mencetak token/kredensial.
-- E2E pairing wajib lewat `@zapo-js/fake-server` (dev dependency), bukan akun asli:
-  `test/e2e-pairing.test.mjs` memverifikasi pair-success, 515, dan reconnect
-  `isNewLogin` tanpa risiko ban.
-- `.gitignore`: `.state/`, `*.sqlite`, `.env`, `node_modules/`.
-- `@zapo-js/store-sqlite` memakai `driver: 'auto'`: `better-sqlite3` bila
-  terpasang, jika tidak `node:sqlite` (butuh Node 22.13+ / Bun 1.4+).
+- Tidak ada token, nomor, JID mentah, QR, atau isi state di log/commit.
+- `.env` dan `.state/` tidak pernah di-commit (`.gitignore`).
+- State berisi kunci device: permission `0700`/`0600`.
+- Cache/artifact hanya boleh berisi ciphertext (`scripts/state-crypt.mjs`).
+- Jangan menambah default yang mengarah ke maintainer; operator wajib mengisi konfigurasi.
+- Retry hanya untuk error transien yang terbukti (429/5xx, timeout), berbatas.
+- Error keluar dengan struktur jelas: `{ code, status, url, body }`.
 
-## 12. Biaya & Batasan Operasional
-- Repo public: menit Actions gratis. Kalau dijadikan private, 288 run/hari
-  akan melewati kuota gratis.
-- Cron Actions sering telat 1–10 menit saat beban tinggi.
-- Handshake WhatsApp tiap run menambah beberapa detik latency.
+## 8. Testing
 
-## 13. Perintah
-```bash
-npm install
-npm start                    # pairing interaktif sekali (nomor via readline / QR)
-npm test                     # node --test test/
-npm run notify -- --dry-run  # cetak pesan tanpa kirim
-gh workflow run notify.yml && gh run watch
-```
+- Fungsi murni wajib punya unit test.
+- Mock/DI untuk jaringan; jangan kirim WhatsApp sungguhan di test otomatis.
+- E2E WhatsApp memakai `@zapo-js/fake-server`, bukan akun asli.
+- Test lifecycle daemon, poller (anti-overlap), session (reconnect/fatal), lock, config, cycle (at-least-once), state-crypt.
+- Jalankan `npm run check`, `npm test`, `npm run lint:md` sebelum menyatakan selesai.
 
-## 14. Definisi Selesai (DoD)
-- `npm test` hijau dan `--dry-run` menghasilkan pesan yang benar.
-- Satu run Actions terverifikasi mengirim tepat satu pesan WhatsApp.
-- Tidak ada secret/state yang bocor ke log atau git.
-- Re-pair terdokumentasi dan alarm `isLogout` berfungsi.
+## 9. Delivery Semantics
 
-## 15. Aturan untuk Agent
-- Bukti dulu, klaim belakangan: jangan bilang "jalan" tanpa tes hijau atau run
-  Actions yang terverifikasi.
-- Jangan hardcode kredensial; selalu via env/secret.
-- Jangan pernah menjalankan pairing/scan QR dari Actions, dan jangan pernah
-  memanggil `logout()` dari kode bot.
-- Jangan memasang workflow di repo lain tanpa instruksi eksplisit user.
-- Utamakan slice vertikal kecil yang terverifikasi end-to-end sebelum menambah fitur.
+- At-least-once bersyarat, bukan exactly-once.
+- `seen.json` diperbarui hanya setelah kirim sukses.
+- Kirim dan persist bukan transaksi atomik: crash di antaranya bisa mengirim ganda, tidak kehilangan.
+- Batas sumber: Events API ±90 hari/300 event, feed bisa terlambat, satu poll hanya halaman pertama (pagination belum diimplementasikan).
+
+## 10. Backward Compatibility
+
+- Format state (SQLite + `seen.json`) dan `sessionId` dipertahankan.
+- `GH_PAT`, `GH_USER`, `WA_TARGET_JID`, `WA_STATE_DIR`, `WA_LOG_LEVEL` tetap nama env yang sama; hanya default personal yang dihapus.
+- Seed release GPG tetap didukung.
+- Cache lama prefix `wa-state-` (plaintext) tidak didekripsi; hapus manual bila ada.
+
+## 11. Format Pesan
+
+- Maksimal 5 baris event per pesan; push repo+branch sama digabung.
+- Hanya bold WhatsApp (`*teks*`) + simbol (•, ↗, …). Tanpa emoji/italic/monospace.
+- `*` di teks bebas dinetralkan menjadi `∗`.
+- Setiap baris menyertakan link setelah `↗`.
+
+## 12. Konvensi
+
+- ID event GitHub selalu **string**.
+- Log berprefix scope (`[github]`, `[wa]`, `[state]`, …), JID dimask.
+- `npm run check` = syntax semua modul; `npm test` = seluruh suite.

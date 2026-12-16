@@ -1,4 +1,8 @@
-name: notify
+name: notify (opsional)
+
+# OPSIONAL: runtime utama adalah daemon self-hosted (`npm start`).
+# Workflow ini hanya untuk operator yang memang ingin menjalankan satu siklus
+# lewat GitHub Actions. Jangan jadikan ini cara utama menjalankan aplikasi.
 
 on:
   schedule:
@@ -30,7 +34,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .state-cache
-          key: wa-state-v2-${{ github.run_id }}
+          key: wa-state-v2-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: wa-state-v2-
 
       - name: Decrypt cached WhatsApp state
@@ -65,8 +69,8 @@ jobs:
       - name: Kirim aktivitas GitHub ke WhatsApp
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
-          GH_USER: LT-SYAII
-          WA_TARGET_JID: ${{ vars.WA_TARGET_JID || '120363428696297330@newsletter' }}
+          GH_USER: ${{ vars.GH_USER }}
+          WA_TARGET_JID: ${{ vars.WA_TARGET_JID }}
           WA_LOG_LEVEL: info
         run: |
           umask 077

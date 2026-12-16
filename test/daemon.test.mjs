@@ -1,0 +1,92 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createDaemon } from '../lib/daemon.mjs'
+
+const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function fakeSession({ connectError = null } = {}) {
+  return {
+    connectCalls: 0,
+    closeCalls: 0,
+    async connect() {
+      this.connectCalls += 1
+      if (connectError) throw connectError
+    },
+    async close() {
+      this.closeCalls += 1
+    }
+  }
+}
+
+test('start connect lalu polling berulang; stop menutup sesi', async () => {
+  const session = fakeSession()
+  let cycles = 0
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: {
+      async runOnce() {
+        cycles += 1
+      }
+    }
+  })
+  await daemon.start()
+  assert.equal(session.connectCalls, 1)
+  await tick(40)
+  await daemon.stop()
+  assert.ok(cycles >= 2, `harus polling berulang, dapat ${cycles}`)
+  assert.equal(session.closeCalls, 1)
+  assert.equal(daemon.running, false)
+})
+
+test('stop idempoten', async () => {
+  const session = fakeSession()
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: { runOnce: async () => {} }
+  })
+  await daemon.start()
+  await daemon.stop()
+  await daemon.stop()
+  assert.equal(session.closeCalls, 1)
+})
+
+test('connect gagal: start reject dan polling tidak pernah mulai', async () => {
+  const session = fakeSession({ connectError: new Error('pairing diperlukan') })
+  let cycles = 0
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: {
+      async runOnce() {
+        cycles += 1
+      }
+    }
+  })
+  await assert.rejects(daemon.start(), /pairing diperlukan/)
+  await tick(20)
+  assert.equal(cycles, 0)
+})
+
+test('error siklus diisolasi dan polling lanjut', async () => {
+  const session = fakeSession()
+  const errors = []
+  let cycles = 0
+  const daemon = createDaemon({
+    config: { pollIntervalMs: 5 },
+    session,
+    cycle: {
+      async runOnce() {
+        cycles += 1
+        if (cycles === 1) throw new Error('fetch gagal')
+      }
+    },
+    log: (scope, message) => errors.push(`${scope}:${message}`)
+  })
+  await daemon.start()
+  await tick(40)
+  await daemon.stop()
+  assert.ok(cycles >= 2)
+  assert.ok(errors.some((entry) => entry.includes('siklus gagal')))
+})

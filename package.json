@@ -8,12 +8,13 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "start": "node scripts/pair.mjs",
-    "pair": "node scripts/pair.mjs",
-    "notify": "node scripts/notify.mjs",
+    "start": "node --env-file-if-exists=.env scripts/start.mjs",
+    "start:once": "node --env-file-if-exists=.env scripts/start.mjs --once",
+    "pair": "node --env-file-if-exists=.env scripts/pair.mjs",
+    "notify": "node --env-file-if-exists=.env scripts/notify.mjs",
     "test": "node --test test/",
     "lint:md": "markdownlint-cli2",
-    "check": "node --check scripts/notify.mjs && node --check scripts/pair.mjs && node --check scripts/state-crypt.mjs && node --check lib/connection.mjs && node --check lib/pairing.mjs && node --check lib/reconnect.mjs && node --check lib/format.mjs && node --check lib/dedupe.mjs && node --check lib/github.mjs && node --check lib/wa-client.mjs"
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {
     "@zapo-js/store-sqlite": "^1.4.0",
