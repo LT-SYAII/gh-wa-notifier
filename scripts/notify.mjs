@@ -17,6 +17,8 @@ import { PairingRequiredError, SessionFatalError, createWhatsAppSession } from '
 import { createSeenStore } from '../lib/seen-store.mjs'
 import { createNotificationCycle } from '../lib/cycle.mjs'
 
+process.umask(0o077) // state memuat kunci device
+
 const dryRun = process.argv.includes('--dry-run')
 
 function log(scope, ...args) {
@@ -76,6 +78,13 @@ main()
     }
   })
   .finally(async () => {
-    await session?.close()
+    if (session) {
+      await session.close()
+    } else {
+      // Setup gagal sebelum session dibuat: jangan tinggalkan store terbuka.
+      try {
+        await store?.destroy()
+      } catch {}
+    }
     lock?.release()
   })

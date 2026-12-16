@@ -5,6 +5,8 @@ node_modules/
 *.sqlite-*
 *.gpg
 *.bin
+*.tar.gz
+state-backup*
 .env
 .env.*
 # File contoh tetap di-commit walau cocok dengan pola .env.*

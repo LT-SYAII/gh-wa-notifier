@@ -83,8 +83,11 @@ flowchart LR
 git clone https://github.com/LT-SYAII/gh-wa-notifier.git
 cd gh-wa-notifier
 npm install
-cp .env.example .env
+install -m 600 .env.example .env
 ```
+
+`.env` memuat token dan nomor pairing, jadi selalu `0600` (langkah di atas
+sudah begitu; jangan diganti dengan `cp` biasa yang mengikuti umask).
 
 Isi `.env`:
 
@@ -183,7 +186,7 @@ sudo chown gh-wa-notifier:gh-wa-notifier /opt/gh-wa-notifier
 sudo -u gh-wa-notifier git clone https://github.com/LT-SYAII/gh-wa-notifier.git /opt/gh-wa-notifier
 cd /opt/gh-wa-notifier
 sudo -u gh-wa-notifier npm install
-sudo -u gh-wa-notifier cp .env.example .env
+sudo -u gh-wa-notifier install -m 600 .env.example .env
 sudo -u gh-wa-notifier nano .env        # isi GH_PAT, GH_USER, WA_TARGET_JID
 sudo -u gh-wa-notifier npm start        # pairing sekali (interaktif), lalu Ctrl+C
 
@@ -224,17 +227,21 @@ State adalah kunci device: perlakukan seperti password.
 ```bash
 # berhenti dulu agar WAL di-checkpoint (Ctrl+C / systemctl stop)
 sudo systemctl stop gh-wa-notifier
-tar -C /opt/gh-wa-notifier -czf state-backup.tar.gz .state
-
-# opsional: enkripsi sebelum disimpan di tempat lain
-gpg --symmetric --cipher-algo AES256 state-backup.tar.gz
+umask 077   # archive berisi kunci device, jangan world-readable
+tar -C /opt/gh-wa-notifier -czf /root/state-backup.tar.gz .state
+# enkripsi wajib sebelum file disalin ke tempat lain, lalu hapus plaintext
+gpg --symmetric --cipher-algo AES256 /root/state-backup.tar.gz
+rm -f /root/state-backup.tar.gz
 ```
 
-Restore:
+Restore (cek arsip dulu; gagal = berhenti, jangan menimpa state yang masih valid):
 
 ```bash
 sudo systemctl stop gh-wa-notifier
-tar -C /opt/gh-wa-notifier -xzf state-backup.tar.gz
+gpg -d -o /tmp/state-backup.tar.gz /root/state-backup.tar.gz.gpg
+tar -tzf /tmp/state-backup.tar.gz | grep -q '^\./state\.sqlite$' || { echo "arsip tidak valid"; exit 1; }
+tar -C /opt/gh-wa-notifier -xzf /tmp/state-backup.tar.gz
+rm -f /tmp/state-backup.tar.gz
 sudo chown -R gh-wa-notifier:gh-wa-notifier /opt/gh-wa-notifier/.state
 sudo systemctl start gh-wa-notifier
 ```
@@ -374,7 +381,7 @@ workflow runtime - operasional aplikasi sepenuhnya di server operator.
 ## Development
 
 ```bash
-npm test        # node --test (120 test)
+npm test        # node --test (124 test)
 npm run check   # syntax semua modul
 npm run lint:md
 ```
@@ -401,7 +408,7 @@ Struktur:
 
 | Bagian | Status |
 | --- | --- |
-| Unit/integration test (120) | lolos lokal |
+| Unit/integration test (124) | lolos lokal |
 | Dry-run live Events API | teruji |
 | Pairing nyata ke WhatsApp | butuh HP operator |
 | Kirim ke channel sungguhan | butuh sesi valid + admin channel |

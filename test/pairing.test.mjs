@@ -74,3 +74,18 @@ test('timer waitPostPairReconnect baru aktif setelah startAfter resolve', async 
   release()
   assert.equal(await promise, false)
 })
+
+test('waitForPairing menolak close isLogout, bukan menggantung', async () => {
+  const client = fakeClient()
+  const promise = waitForPairing(client)
+  client.emit('connection', {
+    status: 'close',
+    reason: 'stream_error_force_logout',
+    isLogout: true
+  })
+  await assert.rejects(promise, (error) => {
+    assert.equal(error.isLogout, true)
+    assert.match(error.message, /logout|unlink/i)
+    return true
+  })
+})

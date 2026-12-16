@@ -53,6 +53,7 @@ lib/format.mjs        # pure: event -> teks pesan WA
 lib/dedupe.mjs        # pure: state seen-id
 lib/seen-store.mjs    # persistensi seen.json
 lib/mask.mjs          # masking JID untuk log
+lib/safe-text.mjs     # sanitasi teks untuk pesan WA dan log
 ```
 
 Aturan pembagian:

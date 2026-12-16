@@ -8,6 +8,7 @@
  * Pairing adalah bagian dari startup: tidak ada command pairing terpisah
  * yang wajib dijalankan pengguna.
  */
+import { statSync } from 'node:fs'
 import { createPinoLogger } from 'zapo-js'
 import { ConfigError, loadConfig } from '../lib/config.mjs'
 import { StateLockError } from '../lib/lock.mjs'
@@ -15,6 +16,9 @@ import { createWaClient } from '../lib/wa-client.mjs'
 import { PairingRequiredError, SessionFatalError, createWhatsAppSession } from '../lib/session.mjs'
 import { createApp } from '../lib/app.mjs'
 import { maskJid } from '../lib/mask.mjs'
+
+// File state memuat kunci device: default ketat untuk semua file baru.
+process.umask(0o077)
 
 const once = process.argv.includes('--once')
 
@@ -47,6 +51,14 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 async function main() {
+  // .env memuat GH_PAT/PAIR_PHONE; jangan biarkan terbaca user lain.
+  try {
+    const mode = statSync('.env').mode & 0o777
+    if (mode & 0o077) {
+      log('config', `peringatan: .env dapat dibaca user lain (mode ${mode.toString(8)}); jalankan chmod 600 .env`)
+    }
+  } catch {}
+
   const loaded = loadConfig()
   const config = process.argv.includes('--dry-run') ? { ...loaded, dryRun: true } : loaded
   log(

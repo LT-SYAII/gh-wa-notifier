@@ -2,6 +2,9 @@
 Description=gh-wa-notifier (GitHub activity ke WhatsApp)
 After=network-online.target
 Wants=network-online.target
+# Batas restart ada di [Unit]; systemd mengabaikannya di [Service].
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -14,8 +17,6 @@ Restart=on-failure
 RestartSec=5
 # Jangan loop saat konfigurasi salah (78) atau pairing diperlukan (2).
 RestartPreventExitStatus=78 2
-StartLimitIntervalSec=300
-StartLimitBurst=5
 
 # State berisi kredensial WhatsApp: ketatkan permission dan isolasi.
 UMask=0077

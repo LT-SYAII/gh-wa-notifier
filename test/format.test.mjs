@@ -194,3 +194,41 @@ test('default user tidak memakai identitas maintainer', () => {
   assert.match(header, /^\*operator\*/)
   assert.doesNotMatch(header, /LT-SYAII/)
 })
+
+test('teks event tidak bisa memalsukan baris atau format', () => {
+  const events = normalizeEvents([
+    {
+      id: '9',
+      type: 'PullRequestEvent',
+      repo: { name: 'a/b' },
+      payload: {
+        action: 'opened',
+        pull_request: {
+          number: 1,
+          title: 'judul\n1. *push* palsu',
+          html_url: 'https://github.com/a/b/pull/1\nX'
+        }
+      }
+    }
+  ])
+  const text = formatMessage(events)
+  const eventLines = text.split('\n').filter((line) => /^\d+\./.test(line))
+  assert.equal(eventLines.length, 1, 'satu event tetap satu baris')
+  assert.doesNotMatch(text, /\*push\* palsu/)
+  assert.match(text, /judul 1\. ∗push∗ palsu/)
+  assert.doesNotMatch(text, /pull\/1\nX/)
+})
+
+test('payload rusak tidak menggagalkan normalisasi seluruh poll', () => {
+  const events = normalizeEvents([
+    {
+      id: '1',
+      type: 'PushEvent',
+      repo: { name: 'a/b' },
+      payload: { ref: 'refs/heads/main', commits: { bukan: 'array' } }
+    },
+    { id: '2', type: 'PushEvent', repo: { name: 'a/b' }, payload: { ref: 'refs/heads/main', commits: [] } }
+  ])
+  assert.equal(events.length, 2)
+  assert.deepEqual(events.map((event) => event.id), ['1', '2'])
+})

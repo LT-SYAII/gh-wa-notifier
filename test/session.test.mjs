@@ -232,3 +232,25 @@ test('close saat connect pending: sesi tidak hidup kembali walau koneksi berhasi
   assert.equal(session.state, 'closed')
   assert.equal(client.disconnectCalls, 1)
 })
+
+test('close fatal saat reconnect diteruskan ke controller, bukan ditelan', async () => {
+  const client = new FakeClient()
+  const { session } = setup({ client })
+  await session.connect()
+  const fatalEvents = []
+  session.on((event, payload) => {
+    if (event === 'fatal') fatalEvents.push(payload)
+  })
+
+  // Putus transien -> controller menjadwalkan reconnect; connect resolve tanpa open.
+  client.connectImpl = async () => {}
+  client.emit('connection', { status: 'close', reason: 'connection_lost', isLogout: false })
+  await tick(15)
+  assert.equal(session.state, 'connecting')
+
+  // Server menutup dengan alasan fatal saat reconnect berjalan.
+  client.emit('connection', { status: 'close', reason: 'failure_banned', isLogout: false })
+  assert.equal(fatalEvents.length, 1)
+  assert.match(fatalEvents[0].message, /failure_banned/)
+  assert.equal(session.state, 'closed')
+})
